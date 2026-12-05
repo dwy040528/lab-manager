@@ -2,7 +2,54 @@
 
 系统使用 Gin、SQLite、Vue 3 和 Element Plus。业务接口需要登录，账号角色分为负责人、代理、教师和普通成员。注册需要有效人员档案和一次性注册码。
 
-## 环境与初始化
+## 使用可执行文件部署
+
+将发行版中的可执行文件放到部署目录，在终端进入该目录。首次部署时可新建 `config.json`，内容如下。
+
+```json
+{
+  "address": "127.0.0.1:8080",
+  "database": "data/lab.db",
+  "publicOrigin": "",
+  "trustedProxies": []
+}
+```
+
+| JSON 字段 | 命令行参数 | 用途 |
+| --- | --- | --- |
+| `address` | `-address` | 监听地址及端口。示例仅监听本机。 |
+| `database` | `-database` | SQLite 文件路径。首次部署使用新的数据库路径。 |
+| `publicOrigin` | `-public-origin` | 浏览器访问的完整来源，例如 `https://lab.example.org`。可留空。 |
+| `trustedProxies` | `-trusted-proxies` | 可信代理的 IP 或 CIDR。JSON 使用数组，命令行使用逗号分隔。无需信任代理时留空。 |
+
+默认读取进程工作目录下的 `config.json`。使用 `-config <路径>` 可指定其他文件。相对数据库路径也以进程工作目录为准。仅提供部分服务参数时，服务使用配置文件中的参数。命令行同时提供非空的 `-address` 和 `-database` 时，会跳过配置文件，`-public-origin` 和 `-trusted-proxies` 可省略。
+
+Windows PowerShell 使用配置文件初始化负责人，然后启动服务。
+
+```powershell
+.\lab-manager.exe -init-admin -admin-username admin
+.\lab-manager.exe
+```
+
+Linux 对应命令如下。
+
+```sh
+./lab-manager -init-admin -admin-username admin
+./lab-manager
+```
+
+如需完全使用命令行配置，初始化和日常启动时都应提供地址和数据库路径。两条命令应指向同一数据库。
+
+```powershell
+.\lab-manager.exe -address 127.0.0.1:8080 -database data/lab.db -init-admin -admin-username admin
+.\lab-manager.exe -address 127.0.0.1:8080 -database data/lab.db
+```
+
+在 Linux 上，将上述命令的 `.\lab-manager.exe` 换成 `./lab-manager`。
+
+初始化只需对新数据库运行一次。终端会提示输入密码，密码至少 10 个字符、最多 72 字节。初始化完成后，运行对应的日常启动命令。
+
+## 从源码运行
 
 需要 Go 1.26 或更新版本、Node.js 22、64 位 Windows 或 Linux。首次部署请为 `config.json` 配置一个新的数据库路径。以下命令从仓库根目录运行。
 
@@ -17,6 +64,36 @@ go run ./cmd/server -config config.json
 在 Linux 上，将第一行换成 `cp config.example.json config.json`。如果 64 位 Windows 上安装的是 32 位 Go，先在 PowerShell 中执行 `$env:GOARCH = 'amd64'`。
 
 初始化命令只需对新数据库运行一次。命令在终端读取密码，要求至少 10 个字符、最多 72 字节。之后每次启动只需运行最后一条命令。默认数据库位于进程工作目录的 `data/lab.db`。
+
+## 从源码编译并打包
+
+安装 Go 1.26 或更新版本和 Node.js 22 后，从仓库根目录执行对应平台的命令。先构建前端，Go 编译时会将前端产物嵌入可执行文件。发行包包含可执行文件和配置模板。
+
+### Windows x64（PowerShell）
+
+```powershell
+npm --prefix web ci
+npm --prefix web run build
+New-Item -ItemType Directory -Force -Path release | Out-Null
+$env:GOOS = 'windows'
+$env:GOARCH = 'amd64'
+go build -trimpath -o release/lab-manager.exe ./cmd/server
+Copy-Item config.example.json release/config.example.json -Force
+Compress-Archive -Path release/lab-manager.exe,release/config.example.json -DestinationPath release/lab-manager-windows-amd64.zip -Force
+```
+
+### Linux x64
+
+```sh
+npm --prefix web ci
+npm --prefix web run build
+mkdir -p release
+GOOS=linux GOARCH=amd64 go build -trimpath -o release/lab-manager ./cmd/server
+cp config.example.json release/config.example.json
+tar -czf release/lab-manager-linux-amd64.tar.gz -C release lab-manager config.example.json
+```
+
+将对应平台的压缩包解压到部署目录，按 [使用可执行文件部署](#使用可执行文件部署) 完成初始化和启动。
 
 ## 操作指南
 

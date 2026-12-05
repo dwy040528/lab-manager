@@ -17,28 +17,10 @@ import (
 	"strings"
 )
 
-type Config struct {
-	Address        string   `json:"address"`
-	Database       string   `json:"database"`
-	PublicOrigin   string   `json:"publicOrigin"`
-	TrustedProxies []string `json:"trustedProxies"`
-}
-
 func main() {
-	file := flag.String("config", "config.json", "配置文件路径")
-	initAdmin := flag.Bool("init-admin", false, "在终端初始化负责人")
-	adminUsername := flag.String("admin-username", "admin", "负责人用户名")
-	flag.Parse()
-	cfg := Config{Address: ":8080", Database: "data/lab.db"}
-	b, err := os.ReadFile(*file)
+	cfg, initAdmin, adminUsername, err := parseStartupConfig(flag.CommandLine, os.Args[1:])
 	if err != nil {
-		log.Fatalf("请创建配置文件 %s: %v", *file, err)
-	}
-	if err = json.Unmarshal(b, &cfg); err != nil {
-		log.Fatal("配置文件格式错误")
-	}
-	if cfg.Database == "" || !validOrigin(cfg.PublicOrigin) {
-		log.Fatal("数据库路径或 publicOrigin 配置无效")
+		log.Fatal(err)
 	}
 	if err = os.MkdirAll(filepath.Dir(cfg.Database), 0700); err != nil {
 		log.Fatal(err)
@@ -74,8 +56,8 @@ func main() {
 	if err = migrateAccounts(db); err != nil {
 		log.Fatal(err)
 	}
-	if *initAdmin {
-		if err = initializeTerminalAdmin(db, *adminUsername); err != nil {
+	if initAdmin {
+		if err = initializeTerminalAdmin(db, adminUsername); err != nil {
 			log.Fatal(err)
 		}
 		log.Print("负责人初始化完成")
