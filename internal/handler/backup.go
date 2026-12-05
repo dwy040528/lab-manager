@@ -266,7 +266,11 @@ func restoreTable(tx, source *gorm.DB, table string) error {
 	columns := make([]string, 0, len(info))
 	placeholders := make([]string, 0, len(info))
 	updates := make([]string, 0, len(info))
+	legacyPlan := table == "development_plans" && !source.Migrator().HasColumn(table, "notes")
 	for _, field := range info {
+		if legacyPlan && field.Name == "notes" {
+			continue
+		}
 		// Column names come from the application's own schema.
 		columns = append(columns, field.Name)
 		placeholders = append(placeholders, "?")

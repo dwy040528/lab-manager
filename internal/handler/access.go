@@ -41,7 +41,7 @@ func sessionData(a model.Account, name, csrf string) gin.H {
 	if !a.MustChangePassword {
 		for _, m := range modules {
 			caps[m] = map[string]bool{}
-			for _, action := range []string{service.Read, service.Create, service.Manage, service.Import, service.Export} {
+			for _, action := range []string{service.Read, service.Create, service.Update, service.Manage, service.Import, service.Export} {
 				caps[m][action] = service.Allowed(a.Role, m, action)
 			}
 		}
@@ -125,7 +125,7 @@ func visibleRecord(a model.Account, record any) any {
 			for _, p := range x.Projects {
 				projects = append(projects, projectSummary(p))
 			}
-			return gin.H{"id": x.ID, "member": memberSummary(x.Member), "projects": projects, "competitions": x.Competitions}
+			return gin.H{"id": x.ID, "memberId": x.MemberID, "member": memberSummary(x.Member), "projects": projects, "competitions": x.Competitions, "notes": x.Notes}
 		}
 	}
 	return record

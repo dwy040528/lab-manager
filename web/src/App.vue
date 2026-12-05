@@ -22,6 +22,7 @@ const options=ref<Record<string,any[]>>({members:[],projects:[],competitions:[]}
 const importOpen=ref(false), importFile=ref<File|null>(null), importMode=ref('create'), importResult=ref<any>(null)
 const related=ref<Record<string,any[]>>({})
 const formKind=ref('')
+const planMemberLocked = ref(false)
 const importKind=ref('')
 const exportTarget = ref<WorkbookExportTarget>()
 const exportSelection = ref<number[]>([])
@@ -30,7 +31,7 @@ const appliedQuery = ref<QueryValues>({})
 const activeQueryFields = computed(() => queryFields(active.value, role.value))
 const formModule=computed(()=>modules.find(m=>m.key===formKind.value))
 const navModules=computed(()=>modules.filter(m=>can(m.key,'read')))
-function objectName(title=''){return title.replace(/(管理|库)$/,'')}
+function objectName(title=''){return title === '成员发展方向' ? '发展方向' : title.replace(/(管理|库)$/,'')}
 const current=computed(()=>modules.find(m=>m.key===active.value))
 async function load(){const sequence=++loadSequence,kind=active.value;if(kind==='teachers'&&!logged.value){if(sessionReady.value)active.value='dashboard';return};if(kind==='dashboard'){try{const data=(await api.get('/dashboard')).data;if(sequence===loadSequence&&logged.value)stats.value=data}catch{if(sequence===loadSequence)ElMessage.error('加载数据失败')}return};listLoading.value=true;try{const r=await api.get('/'+kind,{params:queryParams({...appliedQuery.value,page:page.value})});if(sequence!==loadSequence||kind!==active.value)return;rows.value=r.data.items||[];total.value=r.data.total}catch(e:any){if(sequence===loadSequence)ElMessage.error(e.response?.data?.error||'加载数据失败')}finally{if(sequence===loadSequence)listLoading.value=false}}
 async function loadOptions(source:string,keyword=''){const sequence=loadSequence;try{const r=await api.get('/'+source,{params:{q:keyword,pageSize:20,memberFirst:formKind.value==='development-plans'&&source==='projects'?form.value.memberId:undefined}});if(sequence!==loadSequence||!logged.value)return;const selectedIds=new Set<number>();for(const f of formModule.value?.fields||[]){if(f.source!==source)continue;const v=form.value[f.key];for(const id of Array.isArray(v)?v:[v])if(id)selectedIds.add(id)};const retained=options.value[source]!.filter(x=>selectedIds.has(x.id));const fetched=r.data.items as any[]
@@ -45,6 +46,7 @@ function display(row:any,f:Field){if(f.key==='competitionId'&&!row.competitionId
 function edit(row?: any, kind = active.value) {
   void loadDictionaries()
   formKind.value = kind
+  planMemberLocked.value = kind === 'development-plans' && (!!row || role.value === 'MEMBER')
   form.value = {}
   options.value = {}
   for (const field of formModule.value!.fields) {
@@ -86,6 +88,13 @@ function edit(row?: any, kind = active.value) {
       }
     }
   }
+  if (kind === 'development-plans' && role.value === 'MEMBER' && identityId.value) {
+    const self = identityId.value
+    form.value.memberId = self
+    if (!options.value.members!.some(item => item.id === self)) {
+      options.value.members!.push({ id: self, name: realName.value || '本人' })
+    }
+  }
   if (kind === 'competition-records' && row?.customCompetition && !row.competitionId) {
     form.value.competitionId = 'outside-library'
   }
@@ -95,6 +104,7 @@ function edit(row?: any, kind = active.value) {
 }
 
 function lockedMemberID(field: Field) {
+  if (field.key === 'memberId' && formKind.value === 'development-plans' && planMemberLocked.value) return form.value.memberId || undefined
   if (role.value !== 'MEMBER' || form.value.id) return undefined
   const ownLeader = formKind.value === 'projects' && field.key === 'leaderId'
   const ownParticipation = formKind.value === 'competition-records' && field.key === 'members'
@@ -109,7 +119,7 @@ function updateRelation(field: Field, value: number | string | number[] | null |
     form.value[field.key] = [self, ...otherIDs]
   }
 }
-function visible(f:Field){return !(formKind.value==='development-plans'&&f.key==='memberId')&&(!f.when||f.when(form.value))}
+function visible(f:Field){return !f.when||f.when(form.value)}
 function fieldOptions(f:Field){
  const items=options.value[f.source!]||[]
  if(formKind.value!=='projects'||f.source!=='members')return items
@@ -295,9 +305,9 @@ onMounted(async()=>{if(!route.meta.public){try{setSession((await api.get('/auth/
 <div v-if="logged && !route.meta.public" class="shell"><aside><div class="brand"><span>实</span><div>实验室管理<small>LAB MANAGEMENT</small></div></div><div class="nav-label">工作空间</div><button :class="{active:active==='dashboard'}" @click="active='dashboard'">▦ <span>首页概览</span></button><button v-for="m in navModules" :key="m.key" :class="{active:active===m.key}" @click="active=m.key">{{m.icon}} <span>{{m.title}}</span></button><div class="side-note">LAB WORKSPACE<br><span>实验室内部管理系统</span></div></aside>
 <main><header><div><strong>{{systemTitle}}</strong><span class="header-sub"> / {{current?.title||'首页概览'}}</span></div><div><span>{{username}} {{realName}}</span> <el-tag v-if="logged" type="success" effect="plain">{{({ADMIN:"负责人",AGENT:"代理",TEACHER:"教师",MEMBER:"普通成员"} as Record<string,string>)[role] || role}}</el-tag><span v-else class="visitor">访客阅览</span><el-button v-if="role==='AGENT'" text @click="codesOpen=true">注册码</el-button><el-button text @click="openProfile">个人中心</el-button><el-button v-if="canManageSystem" text @click="systemOpen=true">系统管理</el-button><el-button v-if="logged && role !== &quot;&quot;" text @click="passwordOpen=true">修改密码</el-button><el-button text @click="logged?logout():loginOpen=true">{{logged?'退出登录':'管理员登录'}}</el-button></div></header>
 <div class="content"><template v-if="route.path==='/forbidden'"><el-result icon="warning" title="无权访问"><template #extra><el-button @click="router.push('/')">返回首页</el-button></template></el-result></template><template v-else-if="active==='dashboard'"><Dashboard :stats="stats" @navigate="active=$event"/></template>
-<template v-else><div class="heading"><div><div class="eyebrow">WORKSPACE / {{current?.key.toUpperCase()}}</div><h1>{{current?.title}}</h1><p>{{current?.description}}</p></div><div v-if="can(active,'import') || can(active,'export') || can(active,'create')" class="module-actions"><el-button v-if="can(active,'import')" @click="downloadTemplate()">下载模板</el-button><el-button v-if="can(active,'export')" @click="openExport()">{{active==='members'?'导出成员名单':active==='assets'?'导出资产名单':'导出'}}</el-button><el-button v-if="active==='members'&&can('development-plans','export')" @click="openExport('development-plans')">导出发展方向</el-button><el-button v-if="can(active,'import')" @click="openImport()">导入</el-button><el-button v-if="can(active,'create') && active!=='development-plans'" type="primary" @click="edit()">＋ 新增{{objectName(current?.title)}}</el-button></div></div><section class="panel">
+<template v-else><div class="heading"><div><div class="eyebrow">WORKSPACE / {{current?.key.toUpperCase()}}</div><h1>{{current?.title}}</h1><p>{{current?.description}}</p></div><div v-if="can(active,'import') || can(active,'export') || can(active,'create')" class="module-actions"><el-button v-if="can(active,'import')" @click="downloadTemplate()">下载模板</el-button><el-button v-if="can(active,'export')" @click="openExport()">{{active==='members'?'导出成员名单':active==='assets'?'导出资产名单':'导出'}}</el-button><el-button v-if="active==='members'&&can('development-plans','export')" @click="openExport('development-plans')">导出发展方向</el-button><el-button v-if="can(active,'import')" @click="openImport()">导入</el-button><el-button v-if="can(active,'create')" type="primary" @click="edit()">＋ 新增{{objectName(current?.title)}}</el-button></div></div><section class="panel">
 <QueryPanel :key="active" :api="api" :fields="activeQueryFields" :dictionaries="dictionaries" :loading="listLoading" @submit="submitQuery" />
-<div class="toolbar"><span class="spacer"/><template v-if="can(active,'export')&&exportSelection.length"><span class="count">已勾选 {{exportSelection.length}} 条</span><el-button link @click="exportTable?.clearSelection()">清空勾选</el-button></template><span class="count">共 {{total}} 条记录</span></div><el-table :key="active" ref="exportTable" v-loading="listLoading" :data="rows" row-key="id" stripe empty-text="没有符合条件的记录" @selection-change="selectExportRows"><el-table-column v-if="can(active,'export')" type="selection" :reserve-selection="true" width="50"/><el-table-column v-for="f in current?.fields.filter(x=>x.list)" :key="f.key" :label="f.label" min-width="140" show-overflow-tooltip><template #default="scope"><el-tag v-if="f.key==='focus' && scope.row.focus" type="warning" effect="light">重点关注</el-tag><el-tag v-else-if="f.key==='competitionId'&&!scope.row.competitionId&&scope.row.customCompetition" type="info">{{scope.row.customCompetition}}</el-tag><el-tag v-else-if="f.key==='role'&&scope.row.role" :type="roleTags[scope.row.role]">{{display(scope.row,f)}}</el-tag><template v-else>{{display(scope.row,f)}}</template></template></el-table-column><el-table-column label="操作" width="160" fixed="right"><template #default="scope"><el-button link type="primary" @click="showDetail(scope.row)">详情</el-button><template v-if="can(active,'manage')"><el-button link type="primary" @click="edit(scope.row)">编辑</el-button><el-button v-if="canDeleteCurrent" link type="danger" @click="remove(scope.row)">删除</el-button></template></template></el-table-column></el-table><div class="pagination"><el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next"/></div></section></template></div></main></div>
+<div class="toolbar"><span class="spacer"/><template v-if="can(active,'export')&&exportSelection.length"><span class="count">已勾选 {{exportSelection.length}} 条</span><el-button link @click="exportTable?.clearSelection()">清空勾选</el-button></template><span class="count">共 {{total}} 条记录</span></div><el-table :key="active" ref="exportTable" v-loading="listLoading" :data="rows" row-key="id" stripe empty-text="没有符合条件的记录" @selection-change="selectExportRows"><el-table-column v-if="can(active,'export')" type="selection" :reserve-selection="true" width="50"/><el-table-column v-for="f in current?.fields.filter(x=>x.list)" :key="f.key" :label="f.label" min-width="140" show-overflow-tooltip><template #default="scope"><el-tag v-if="f.key==='focus' && scope.row.focus" type="warning" effect="light">重点关注</el-tag><el-tag v-else-if="f.key==='competitionId'&&!scope.row.competitionId&&scope.row.customCompetition" type="info">{{scope.row.customCompetition}}</el-tag><el-tag v-else-if="f.key==='role'&&scope.row.role" :type="roleTags[scope.row.role]">{{display(scope.row,f)}}</el-tag><template v-else>{{display(scope.row,f)}}</template></template></el-table-column><el-table-column label="操作" width="160" fixed="right"><template #default="scope"><el-button link type="primary" @click="showDetail(scope.row)">详情</el-button><el-button v-if="can(active,'update')" link type="primary" @click="edit(scope.row)">编辑</el-button><el-button v-if="canDeleteCurrent" link type="danger" @click="remove(scope.row)">删除</el-button></template></el-table-column></el-table><div class="pagination"><el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next"/></div></section></template></div></main></div>
 <el-dialog v-model="codesOpen" title="成员注册码" width="min(700px,96vw)" destroy-on-close><RegistrationCodes v-if="codesOpen" :api="api"/></el-dialog>
 <el-dialog v-model="profileOpen" title="个人中心" width="480">
   <template v-if="profile.fields">
@@ -329,7 +339,8 @@ onMounted(async()=>{if(!route.meta.public){try{setSession((await api.get('/auth/
     <el-option v-if="f.key==='competitionId'" label="不在竞赛库中" value="outside-library"/>
     <el-option v-for="o in fieldOptions(f)" :key="o.id" :label="label(f.source!,o)" :value="o.id" :disabled="o.id===lockedMemberID(f)"/>
   </el-select>
-  <small v-if="lockedMemberID(f)!==undefined" class="form-hint">{{ f.kind==='relation' ? '参赛成员须包含本人。' : '新增项目由本人担任负责人。' }}</small>
+  <small v-if="f.key!=='memberId' && lockedMemberID(f)!==undefined" class="form-hint">{{ f.kind==='relation' ? '参赛成员须包含本人。' : '新增项目由本人担任负责人。' }}</small>
+  <small v-else-if="formKind==='development-plans' && f.key==='projects'" class="form-hint">可留空。</small>
 </template></el-form-item></template></el-form><template #footer><el-button @click="dialog=false">取消</el-button><el-button type="primary" :loading="busy" @click="save">保存</el-button></template></el-dialog>
 <el-drawer class="record-detail" v-model="detailOpen" :title="current?.title+'详情'" size="540"><el-descriptions :column="1" border><el-descriptions-item v-for="f in current?.fields.filter(field=>field.key!=='customCompetition'&&field.detail!==false&&(active!=='members'||role!=='MEMBER'||Object.hasOwn(selected,field.key)))" :key="f.key" :label="f.label"><template v-if="f.kind==='ref'&&selected[f.object!]"><el-button link type="primary" @click="openRelated(f.source!,selected[f.object!])">{{label(f.source!,selected[f.object!])}}</el-button></template><template v-else-if="f.kind==='relation'&&f.source!=='teachers'&&selected[f.key]?.length"><el-button v-for="item in selected[f.key]" :key="item.id" link type="primary" @click="openRelated(f.source!,item)">{{label(f.source!,item)}}</el-button></template><el-tag v-else-if="f.key==='competitionId'&&!selected.competitionId&&selected.customCompetition" type="info">{{selected.customCompetition}}</el-tag><el-tag v-else-if="f.key==='role'&&selected.role" :type="roleTags[selected.role]">{{display(selected,f)}}</el-tag><template v-else>{{display(selected,f)||'—'}}</template></el-descriptions-item></el-descriptions>
 <section v-if="active==='members'&&related.plans&&(role!=='MEMBER'||selected.id===identityId)" id="member-development-plan">
@@ -339,9 +350,17 @@ onMounted(async()=>{if(!route.meta.public){try{setSession((await api.get('/auth/
 <el-button v-for="item in related.plans[0][field.key]" :key="item.id" link type="primary" @click="openRelated(field.key,item)">{{label(field.key,item)}}</el-button>
 <span v-if="!related.plans[0][field.key]?.length">—</span>
 </el-descriptions-item>
+<el-descriptions-item label="备注">{{related.plans[0].notes || '—'}}</el-descriptions-item>
 </el-descriptions>
 <p v-else>暂无发展方向记录</p>
-<div v-if="can('development-plans','manage')"><el-button link type="primary" @click="editPlan">{{related.plans.length?'编辑发展方向':'新增发展方向'}}</el-button><el-button v-if="related.plans.length" link type="danger" @click="removePlan">删除发展方向</el-button><el-button link @click="downloadTemplate('development-plans')">下载模板</el-button><el-button link @click="openExport('development-plans')">导出</el-button><el-button link @click="openImport('development-plans')">导入</el-button></div>
+<div>
+  <el-button v-if="related.plans.length ? can('development-plans','update') : can('development-plans','create')"
+    link type="primary" @click="editPlan">{{related.plans.length?'编辑发展方向':'新增发展方向'}}</el-button>
+  <el-button v-if="related.plans.length && can('development-plans','manage')" link type="danger" @click="removePlan">删除发展方向</el-button>
+  <el-button v-if="can('development-plans','import')" link @click="downloadTemplate('development-plans')">下载模板</el-button>
+  <el-button v-if="can('development-plans','export')" link @click="openExport('development-plans')">导出</el-button>
+  <el-button v-if="can('development-plans','import')" link @click="openImport('development-plans')">导入</el-button>
+</div>
 </section>
 <template v-for="(items,key) in related" :key="key"><div v-if="active!=='members'||key!=='plans'"><h3>{{key==='projects'?'关联项目':key==='records'?'实际参赛记录':'成员发展规划'}}</h3><div v-if="!items.length" class="count">暂无记录</div><div v-for="item in items" :key="item.id"><el-button link type="primary" @click="openRelated(String(key),item)">{{item.name||item.member?.name||item.competition?.name||item.customCompetition||'查看记录'}}{{item.year?' · '+item.year:''}}</el-button></div></div></template></el-drawer>
 <WorkbookExport v-if="exportTarget" :api="api" :target="exportTarget" @close="exportTarget=undefined" />

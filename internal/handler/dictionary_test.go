@@ -186,6 +186,10 @@ func TestRestoreV1MigratesDictionaryAndKeepsBusinessValues(t *testing.T) {
 	if err := db.Create(&member).Error; err != nil {
 		t.Fatal(err)
 	}
+	plan := model.DevelopmentPlan{MemberID: member.ID}
+	if err := db.Create(&plan).Error; err != nil {
+		t.Fatal(err)
+	}
 	setting := model.Setting{Key: "dictionary:members.goals", Value: `[
 		{"value":"就业","label":"求职","order":3},{"value":"考研","label":"升学","order":0},
 		{"value":"比赛","label":"比赛","order":1},{"value":"其他","label":"其他","order":2}
@@ -202,7 +206,7 @@ func TestRestoreV1MigratesDictionaryAndKeepsBusinessValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeLegacy()
-	for _, sql := range []string{"DROP TABLE dictionary_items", "DROP TABLE dictionary_types", "PRAGMA user_version = 1"} {
+	for _, sql := range []string{"DROP TABLE dictionary_items", "DROP TABLE dictionary_types", "ALTER TABLE development_plans DROP COLUMN notes", "PRAGMA user_version = 1"} {
 		if err := legacy.Exec(sql).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -226,5 +230,9 @@ func TestRestoreV1MigratesDictionaryAndKeepsBusinessValues(t *testing.T) {
 	}
 	if err := service.ValidateDictionaryChoices(db, service.MemberGoals, member.ID, restored.Goals); err != nil {
 		t.Fatal(err)
+	}
+	var restoredPlan model.DevelopmentPlan
+	if err := db.Take(&restoredPlan, plan.ID).Error; err != nil || restoredPlan.MemberID != member.ID || restoredPlan.Notes != "" {
+		t.Fatalf("restored development plan: %+v, %v", restoredPlan, err)
 	}
 }

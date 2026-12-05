@@ -75,7 +75,7 @@ func (s *Server) Routes(staticFiles fs.FS) *gin.Engine {
 		g.POST("/import/preview", require(k, service.Import), func(c *gin.Context) { s.importFile(c, k, true) })
 		g.POST("/import", require(k, service.Import), func(c *gin.Context) { s.importFile(c, k, false) })
 		g.POST("", require(k, service.Create), func(c *gin.Context) { s.save(c, k, false) })
-		g.PUT("/:id", require(k, service.Manage), func(c *gin.Context) { s.save(c, k, true) })
+		g.PUT("/:id", require(k, service.Update), func(c *gin.Context) { s.save(c, k, true) })
 		g.DELETE("/:id", require(k, service.Manage), func(c *gin.Context) { s.remove(c, k) })
 	}
 	fileServer := http.FileServer(http.FS(staticFiles))

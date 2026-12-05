@@ -12,6 +12,7 @@ import (
 const (
 	Read   = "read"
 	Create = "create"
+	Update = "update"
 	Manage = "manage"
 	Import = "import"
 	Export = "export"
@@ -44,6 +45,9 @@ func Allowed(role, module, action string) bool {
 			return action == Read
 		}
 	case model.MemberRole:
+		if module == "development-plans" {
+			return action == Read || action == Create || action == Update
+		}
 		return action == Read || action == Create && (module == "projects" || module == "competition-records" || module == "assets")
 	}
 	return false
@@ -104,15 +108,25 @@ func PreloadVisible(q *gorm.DB, a model.Account, kind string) *gorm.DB {
 // SaveAs applies the same ownership and personnel rules to forms and workbook rows.
 func (s Service) SaveAs(tx *gorm.DB, a model.Account, kind string, entity any, id uint) error {
 	if a.Role == model.MemberRole {
-		if id != 0 || a.IdentityID == nil || a.IdentityType != model.MemberRole || !Allowed(a.Role, kind, Create) {
-			return ErrForbidden
+		action := Create
+		if id != 0 {
+			action = Update
 		}
-		if err := prepareMemberCreation(tx, a, entity); err != nil {
-			return err
+		if a.IdentityID == nil || a.IdentityType != model.MemberRole || !Allowed(a.Role, kind, action) {
+			return ErrForbidden
 		}
 	}
 	if id != 0 {
 		if err := CheckScope(tx, a, kind, id); err != nil {
+			return err
+		}
+	}
+	if a.Role == model.MemberRole {
+		if plan, ok := entity.(*model.DevelopmentPlan); ok {
+			if err := prepareOwnPlan(tx, a, plan, id); err != nil {
+				return err
+			}
+		} else if err := prepareMemberCreation(tx, a, entity); err != nil {
 			return err
 		}
 	}
@@ -216,6 +230,45 @@ func prepareMemberCreation(tx *gorm.DB, a model.Account, entity any) error {
 	// Creation links to existing records by ID. Nested payloads must not replace them.
 	for i, member := range members {
 		members[i] = model.Member{Base: model.Base{ID: member.ID}}
+	}
+	return nil
+}
+
+func prepareOwnPlan(tx *gorm.DB, a model.Account, plan *model.DevelopmentPlan, id uint) error {
+	if plan.MemberID != *a.IdentityID {
+		return fmt.Errorf("成员只能填写本人的发展方向（%w）", ErrForbidden)
+	}
+	plan.Base = model.Base{}
+	plan.Member = model.Member{}
+	for i, competition := range plan.Competitions {
+		plan.Competitions[i] = model.Competition{Base: model.Base{ID: competition.ID}}
+	}
+	projectIDs := make([]uint, len(plan.Projects))
+	for i, project := range plan.Projects {
+		projectIDs[i] = project.ID
+		plan.Projects[i] = model.Project{Base: model.Base{ID: project.ID}}
+	}
+	visible := Scope(tx.Model(&model.Project{}), a, "projects")
+	if len(projectIDs) > 0 {
+		var count int64
+		if err := visible.Session(&gorm.Session{}).Where("projects.id IN ?", projectIDs).Count(&count).Error; err != nil {
+			return err
+		}
+		if count != int64(len(projectIDs)) {
+			return fmt.Errorf("关联项目重复或超出查看范围（%w）", ErrForbidden)
+		}
+	}
+	if id != 0 {
+		// A member's form cannot load projects outside their read scope.
+		var retained []uint
+		if err := tx.Table("development_plan_projects").
+			Where("development_plan_id = ? AND project_id NOT IN (?)", id, visible.Select("projects.id")).
+			Pluck("project_id", &retained).Error; err != nil {
+			return err
+		}
+		for _, projectID := range retained {
+			plan.Projects = append(plan.Projects, model.Project{Base: model.Base{ID: projectID}})
+		}
 	}
 	return nil
 }

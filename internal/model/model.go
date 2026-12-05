@@ -103,4 +103,5 @@ type DevelopmentPlan struct {
 	Member       Member        `json:"member" gorm:"constraint:OnDelete:RESTRICT"`
 	Projects     []Project     `json:"projects" gorm:"many2many:development_plan_projects;"`
 	Competitions []Competition `json:"competitions" gorm:"many2many:development_plan_competitions;"`
+	Notes        string        `json:"notes"`
 }

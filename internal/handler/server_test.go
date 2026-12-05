@@ -219,7 +219,7 @@ func TestAllExcelModules(t *testing.T) {
 		{"competitions", map[string]string{"name": "比赛", "track": "软件", "majorMode": "全专业"}},
 		{"projects", map[string]string{"name": "项目", "leaderId": "001", "teachers": "李老师", "progress": "开发中", "competitions": "1"}},
 		{"competition-records", map[string]string{"year": "2026", "competitionId": "1", "status": "进行中", "members": "001", "projectMode": "已有项目", "projectId": "1", "teachers": "1"}},
-		{"development-plans", map[string]string{"memberId": "001", "projects": "1", "competitions": "1"}},
+		{"development-plans", map[string]string{"memberId": "001", "projects": "1", "competitions": "1", "notes": "计划备注"}},
 	}
 	for _, tc := range cases {
 		body, ct := excelPayload(t, tc.kind, []map[string]string{tc.row}, "create")
@@ -240,6 +240,9 @@ func TestAllExcelModules(t *testing.T) {
 		if err != nil || len(rows) != 2 || rows[1][0] != "1" {
 			t.Fatalf("%s 导出 ID 异常: %v %v", tc.kind, rows, err)
 		}
+		if tc.kind == "development-plans" && (len(rows[0]) < 5 || len(rows[1]) < 5 || rows[0][4] != "备注" || rows[1][4] != "计划备注") {
+			t.Fatalf("发展方向备注未导出: %v", rows)
+		}
 	}
 	var p model.Project
 	db.Preload("Teachers").Preload("Competitions").First(&p, 1)
@@ -248,8 +251,8 @@ func TestAllExcelModules(t *testing.T) {
 	}
 	var plan model.DevelopmentPlan
 	db.Preload("Projects").Preload("Competitions").First(&plan, 1)
-	if len(plan.Projects) != 1 || len(plan.Competitions) != 1 {
-		t.Fatal("导入规划未建立关联")
+	if len(plan.Projects) != 1 || len(plan.Competitions) != 1 || plan.Notes != "计划备注" {
+		t.Fatal("导入规划未保存关联或备注")
 	}
 	body, ct := excelPayload(t, "assets", []map[string]string{{"name": "新资产"}, {"name": "", "model": "无名称"}}, "create")
 	w := request(r, "POST", "/api/assets/import", body, cookie, ct)

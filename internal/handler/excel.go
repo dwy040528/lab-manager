@@ -29,7 +29,7 @@ var schemas = map[string][]column{
 	"competitions":        {col("id", "ID"), col("track", "赛道"), col("name", "竞赛名称"), typed("focus", "是否重点关注", "bool"), col("level", "校内认定级别"), col("catalog", "全国竞赛目录"), col("department", "校内负责单位"), col("organizer", "主办单位"), col("description", "比赛简介"), col("eventTime", "预计比赛时间"), col("preparation", "建议准备时间"), col("majorMode", "适配专业方向"), typed("majors", "自定义专业方向", "multi"), typed("grades", "建议年级", "multi")},
 	"projects":            {col("id", "ID"), col("name", "项目名称"), typed("leaderId", "项目负责人", "member"), typed("members", "项目成员", "members"), typed("teachers", "指导老师", "teachers"), typed("natures", "项目性质", "multi"), col("progress", "项目进度"), col("progressDescription", "进度描述"), col("software", "软件资源"), col("hardware", "硬件资源"), typed("competitions", "关联竞赛", "competitions"), col("repository", "仓库地址"), col("notes", "备注")},
 	"competition-records": {col("id", "ID"), typed("year", "年份", "number"), typed("competitionId", "竞赛", "competition"), col("customCompetition", "自定义比赛名称"), col("result", "比赛成绩"), col("status", "状态"), typed("members", "成员", "members"), typed("teachers", "指导老师", "teachers"), col("projectMode", "关联项目方式"), typed("projectId", "关联项目", "project"), col("customProject", "自定义项目名称")},
-	"development-plans":   {col("id", "ID"), typed("memberId", "成员", "member"), typed("projects", "关联项目", "projects"), typed("competitions", "计划参加竞赛", "competitions")},
+	"development-plans":   {col("id", "ID"), typed("memberId", "成员", "member"), typed("projects", "关联项目", "projects"), typed("competitions", "计划参加竞赛", "competitions"), col("notes", "备注")},
 }
 var examples = map[string]map[string]string{
 	"members":             {"studentNo": "20260001", "major": "计算机", "name": "张三", "skills": "Go、Python", "role": "正式"},
@@ -226,7 +226,7 @@ func (s *Server) importFile(c *gin.Context, kind string, preview bool) {
 		if createOnly && col.key == "id" {
 			continue
 		}
-		if _, ok := headers[col.title]; !ok && !(kind == "teachers" && (col.key == "staffNo" || col.key == "direction" || col.key == "notes")) && col.key != "quantity" && col.key != "college" && !(kind == "competition-records" && col.key == "teachers") {
+		if _, ok := headers[col.title]; !ok && !(kind == "teachers" && (col.key == "staffNo" || col.key == "direction" || col.key == "notes")) && col.key != "quantity" && col.key != "college" && !(kind == "competition-records" && col.key == "teachers") && !(kind == "development-plans" && col.key == "notes") {
 			c.JSON(400, gin.H{"error": "缺少表头：" + col.title})
 			return
 		}
@@ -263,6 +263,15 @@ func (s *Server) importFile(c *gin.Context, kind string, preview bool) {
 						err = errors.New("指定的 ID 不存在，导入其他数据库的老师请选择仅新增")
 					}
 				} else {
+					if plan, ok := e.(*model.DevelopmentPlan); ok && existing != 0 {
+						if _, hasNotes := headers["备注"]; !hasNotes {
+							var previous model.DevelopmentPlan
+							if err := tx.Select("notes").Take(&previous, existing).Error; err != nil {
+								return err
+							}
+							plan.Notes = previous.Notes
+						}
+					}
 					if member, ok := e.(*model.Member); ok && existing != 0 {
 						var old model.Member
 						if err = tx.Select("inactive").First(&old, existing).Error; err != nil {
