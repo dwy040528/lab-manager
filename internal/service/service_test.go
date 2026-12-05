@@ -16,6 +16,12 @@ func testDB(t *testing.T) *gorm.DB {
 	if err = db.AutoMigrate(&model.Teacher{}, &model.Member{}, &model.Asset{}, &model.Competition{}, &model.Project{}, &model.CompetitionRecord{}, &model.DevelopmentPlan{}); err != nil {
 		t.Fatal(err)
 	}
+	if err = db.AutoMigrate(&model.Setting{}); err != nil {
+		t.Fatal(err)
+	}
+	if err = MigrateDictionaries(db); err != nil {
+		t.Fatal(err)
+	}
 	return db
 }
 func TestRelationsAndDelete(t *testing.T) {

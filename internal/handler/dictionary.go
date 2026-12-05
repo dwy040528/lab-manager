@@ -1,108 +1,268 @@
 package handler
 
 import (
-	"encoding/json"
-	"sort"
+	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"lab-manager/internal/model"
+	"lab-manager/internal/service"
 )
 
-const dictionaryPrefix = "dictionary:"
+var (
+	errDictionaryDuplicate  = errors.New("同一字典内的字典值和显示名称须各自唯一")
+	errDictionaryReferenced = errors.New("字典项已被业务引用，请先处理关联数据")
+)
 
-var dictionaryValues = map[string][]string{
-	"members.goals":                   {"就业", "考研", "比赛", "其他"},
-	"members.role":                    {"负责人", "助理", "正式", "待考核", "自定义"},
-	"projects.natures":                {"比赛", "竞赛预备", "工作准备", "练习使用"},
-	"projects.progress":               {"开发中", "已完成", "优化中"},
-	"competitions.majorMode":          {"待核实", "全专业", "自定义"},
-	"competitions.grades":             {"大一", "大二", "大三", "待核实"},
-	"competition-records.status":      {"进行中", "已完成"},
-	"competition-records.projectMode": {"已有项目", "自定义项目", "无"},
-}
-
-type dictionaryOption struct {
-	Value string `json:"value"`
-	Label string `json:"label"`
-	Order int    `json:"order"`
+type dictionaryChoice struct {
+	service.DictionaryOption
+	Enabled bool `json:"enabled"`
 }
 
 func (s *Server) dictionary(c *gin.Context) {
-	result := map[string][]dictionaryOption{}
-	for key, values := range dictionaryValues {
-		for i, value := range values {
-			label := value
-			if key == "members.role" && value == "正式" {
-				label = "正式成员"
-			}
-			result[key] = append(result[key], dictionaryOption{Value: value, Label: label, Order: i})
+	db := s.Service.DB
+	result := map[string][]dictionaryChoice{}
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var types []model.DictionaryType
+		if err := tx.Find(&types).Error; err != nil {
+			return err
 		}
-	}
-	var overrides []model.Setting
-	if err := s.Service.DB.Where("key LIKE ?", dictionaryPrefix+"%").Find(&overrides).Error; err != nil {
-		c.Status(500)
+		for _, typ := range types {
+			result[typ.Code] = []dictionaryChoice{}
+		}
+		items, err := service.DictionaryItems(tx, "")
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			result[item.TypeCode] = append(result[item.TypeCode], dictionaryChoice{
+				DictionaryOption: service.DictionaryOption{Value: item.Value, Label: item.Label, Order: item.SortOrder},
+				Enabled:          item.Enabled,
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		securityError(c, err)
 		return
-	}
-	for _, setting := range overrides {
-		key := strings.TrimPrefix(setting.Key, dictionaryPrefix)
-		var options []dictionaryOption
-		if json.Unmarshal([]byte(setting.Value), &options) == nil && validDictionary(key, options) {
-			sort.SliceStable(options, func(i, j int) bool { return options[i].Order < options[j].Order })
-			result[key] = options
-		}
 	}
 	c.JSON(200, result)
 }
 
-func validDictionary(key string, options []dictionaryOption) bool {
-	values := dictionaryValues[key]
-	if len(values) == 0 || len(values) != len(options) {
-		return false
-	}
-	expected := map[string]bool{}
-	for _, value := range values {
-		expected[value] = true
-	}
-	labels := map[string]bool{}
-	for _, option := range options {
-		if labels[option.Label] {
-			return false
-		}
-		labels[option.Label] = true
-		if !expected[option.Value] || option.Label == "" || len([]rune(option.Label)) > 40 || option.Order < 0 || option.Order > 1000 {
-			return false
-		}
-		delete(expected, option.Value)
-	}
-	return true
-}
-
-func (s *Server) updateDictionary(c *gin.Context) {
-	key := c.Param("key")
-	var req struct{ Options []dictionaryOption }
-	if err := readJSON(c, &req); err != nil {
+func (s *Server) dictionaryTypes(c *gin.Context) {
+	var types []model.DictionaryType
+	if err := s.Service.DB.Order("system").Order("code").Find(&types).Error; err != nil {
 		securityError(c, err)
 		return
 	}
-	for i := range req.Options {
-		req.Options[i].Label = strings.TrimSpace(req.Options[i].Label)
+	c.JSON(200, types)
+}
+
+func (s *Server) dictionaryItems(c *gin.Context) {
+	type managedItem struct {
+		model.DictionaryItem
+		References int64 `json:"references"`
 	}
-	if !validDictionary(key, req.Options) {
-		securityError(c, errFormat)
-		return
-	}
-	entry := &model.Audit{Module: "dictionary", Action: "update-" + key}
-	err := s.write(c, entry, func(tx *gorm.DB, _ model.Account) error {
-		setting := model.Setting{Key: dictionaryPrefix + key}
-		if err := tx.Take(&setting, "key = ?", setting.Key).Error; err != nil && err != gorm.ErrRecordNotFound {
+	items := []managedItem{}
+	code := c.Param("key")
+	err := s.Service.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Take(&model.DictionaryType{}, "code = ?", code).Error; err != nil {
 			return err
 		}
-		entry.Before = setting.Value
-		setting.Value = snapshot(req.Options)
-		entry.After = setting.Value
-		return tx.Save(&setting).Error
+		records, err := service.DictionaryItems(tx, code)
+		if err != nil {
+			return err
+		}
+		counts, err := service.DictionaryReferenceCounts(tx, code)
+		if err != nil {
+			return err
+		}
+		for _, record := range records {
+			items = append(items, managedItem{record, counts[record.Value]})
+		}
+		return nil
+	})
+	if err != nil {
+		securityError(c, err)
+		return
+	}
+	c.JSON(200, items)
+}
+
+type dictionaryItemInput struct {
+	service.DictionaryOption
+	Note string `json:"note"`
+}
+
+func (input *dictionaryItemInput) read(c *gin.Context) error {
+	if err := readJSON(c, input); err != nil {
+		return err
+	}
+	input.Label = strings.TrimSpace(input.Label)
+	input.Note = strings.TrimSpace(input.Note)
+	if !input.Valid() {
+		return errors.New("显示名称须为 1 至 40 个字符，排序权重须为 0 至 1000 的整数")
+	}
+	if utf8.RuneCountInString(input.Note) > 500 {
+		return errors.New("备注不得超过 500 个字符")
+	}
+	return nil
+}
+
+func checkDictionaryDuplicate(tx *gorm.DB, item model.DictionaryItem) error {
+	var count int64
+	err := tx.Model(&model.DictionaryItem{}).Where("type_code = ? AND id <> ? AND (value = ? OR label = ?)", item.TypeCode, item.ID, item.Value, item.Label).Count(&count).Error
+	if err == nil && count > 0 {
+		return errDictionaryDuplicate
+	}
+	return err
+}
+
+func guardDictionaryReference(tx *gorm.DB, item model.DictionaryItem) error {
+	referenced, err := service.DictionaryValueReferenced(tx, item.TypeCode, item.Value)
+	if err == nil && referenced {
+		return errDictionaryReferenced
+	}
+	return err
+}
+
+func (s *Server) saveDictionaryItem(c *gin.Context) {
+	action := "create-item"
+	if c.Request.Method == "PUT" {
+		action = "update-item"
+	}
+	s.writeDictionaryItem(c, action, func(tx *gorm.DB, typ model.DictionaryType, item *model.DictionaryItem) error {
+		var input dictionaryItemInput
+		if err := input.read(c); err != nil {
+			return err
+		}
+		if item.ID == 0 && typ.System {
+			return errors.New("系统内置枚举由业务代码定义，无法新增")
+		}
+		if input.Value != item.Value {
+			input.Value = strings.TrimSpace(input.Value)
+		}
+		if item.ID == 0 || input.Value != item.Value {
+			if typ.System {
+				return errors.New("系统内置枚举的字典值由业务代码固定")
+			}
+			if !service.ValidNewDictionaryValue(input.Value) {
+				return errors.New("字典值须为 1 至 64 个字符，避开分隔符和 Excel 公式前缀")
+			}
+			if item.ID != 0 {
+				if err := guardDictionaryReference(tx, *item); err != nil {
+					return err
+				}
+			}
+			item.Value = input.Value
+		}
+		item.Label, item.SortOrder, item.Note = input.Label, input.Order, input.Note
+		if err := checkDictionaryDuplicate(tx, *item); err != nil {
+			return err
+		}
+		return tx.Save(item).Error
+	})
+}
+
+func (s *Server) setDictionaryItemStatus(c *gin.Context) {
+	s.writeDictionaryItem(c, "set-item-status", func(tx *gorm.DB, typ model.DictionaryType, item *model.DictionaryItem) error {
+		var input struct{ Enabled *bool }
+		if err := readJSON(c, &input); err != nil || input.Enabled == nil {
+			return errFormat
+		}
+		if typ.System {
+			return errors.New("系统内置枚举须保持启用")
+		}
+		if *input.Enabled && !service.ValidNewDictionaryValue(item.Value) {
+			return errors.New("请使用可录入 Excel 的字典值启用此项")
+		}
+		item.Enabled = *input.Enabled
+		return tx.Save(item).Error
+	})
+}
+
+func (s *Server) deleteDictionaryItem(c *gin.Context) {
+	s.writeDictionaryItem(c, "delete-item", func(tx *gorm.DB, typ model.DictionaryType, item *model.DictionaryItem) error {
+		if typ.System {
+			return errors.New("系统内置枚举由业务代码定义，无法删除")
+		}
+		if err := guardDictionaryReference(tx, *item); err != nil {
+			return err
+		}
+		return tx.Delete(item).Error
+	})
+}
+
+func (s *Server) writeDictionaryItem(c *gin.Context, action string, operation func(*gorm.DB, model.DictionaryType, *model.DictionaryItem) error) {
+	entry := &model.Audit{Module: "dictionary", Action: action, ObjectID: idParam(c)}
+	err := s.write(c, entry, func(tx *gorm.DB, _ model.Account) error {
+		var typ model.DictionaryType
+		if err := tx.Take(&typ, "code = ?", c.Param("key")).Error; err != nil {
+			return err
+		}
+		item := model.DictionaryItem{TypeCode: typ.Code, Enabled: true}
+		if action != "create-item" {
+			if entry.ObjectID == 0 {
+				return errFormat
+			}
+			if err := tx.Take(&item, "id = ? AND type_code = ?", entry.ObjectID, typ.Code).Error; err != nil {
+				return err
+			}
+			entry.Before = snapshot(item)
+		}
+		if err := operation(tx, typ, &item); err != nil {
+			return err
+		}
+		entry.ObjectID, entry.Count = item.ID, 1
+		if action != "delete-item" {
+			entry.After = snapshot(item)
+		}
+		return nil
+	})
+	mutationResult(c, err)
+}
+
+// updateDictionary preserves the previous bulk endpoint for presentation-only changes.
+func (s *Server) updateDictionary(c *gin.Context) {
+	code := c.Param("key")
+	entry := &model.Audit{Module: "dictionary", Action: "update-" + code}
+	err := s.write(c, entry, func(tx *gorm.DB, _ model.Account) error {
+		var req struct{ Options []service.DictionaryOption }
+		if err := readJSON(c, &req); err != nil {
+			return err
+		}
+		items, err := service.DictionaryItems(tx, code)
+		if err != nil {
+			return err
+		}
+		if len(items) == 0 || len(items) != len(req.Options) {
+			return errFormat
+		}
+		options := map[string]service.DictionaryOption{}
+		labels := map[string]bool{}
+		for _, option := range req.Options {
+			option.Label = strings.TrimSpace(option.Label)
+			if !option.Valid() || labels[option.Label] {
+				return errFormat
+			}
+			options[option.Value] = option
+			labels[option.Label] = true
+		}
+		entry.Before = snapshot(items)
+		for i := range items {
+			option, ok := options[items[i].Value]
+			if !ok {
+				return errFormat
+			}
+			items[i].Label, items[i].SortOrder = option.Label, option.Order
+			if err := tx.Save(&items[i]).Error; err != nil {
+				return err
+			}
+		}
+		entry.After, entry.Count = snapshot(items), len(items)
+		return nil
 	})
 	mutationResult(c, err)
 }

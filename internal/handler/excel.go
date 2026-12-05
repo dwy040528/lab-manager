@@ -32,10 +32,10 @@ var schemas = map[string][]column{
 	"development-plans":   {col("id", "ID"), typed("memberId", "成员", "member"), typed("projects", "关联项目", "projects"), typed("competitions", "计划参加竞赛", "competitions")},
 }
 var examples = map[string]map[string]string{
-	"members":             {"studentNo": "20260001", "major": "计算机", "name": "张三", "goals": "就业、比赛", "skills": "Go、Python", "role": "正式"},
+	"members":             {"studentNo": "20260001", "major": "计算机", "name": "张三", "skills": "Go、Python", "role": "正式"},
 	"assets":              {"name": "显示器", "quantity": "1", "model": "示例型号", "stockDate": "2026-01-01"},
 	"competitions":        {"name": "示例竞赛", "track": "软件", "focus": "是", "majorMode": "全专业", "grades": "大一、大二"},
-	"projects":            {"name": "示例项目", "leaderId": "20260001", "members": "20260002", "teachers": "李老师", "natures": "比赛", "progress": "开发中", "competitions": "1"},
+	"projects":            {"name": "示例项目", "leaderId": "20260001", "members": "20260002", "teachers": "李老师", "progress": "开发中", "competitions": "1"},
 	"competition-records": {"year": "2026", "competitionId": "1", "status": "进行中", "members": "20260001", "projectMode": "已有项目", "projectId": "1"},
 	"development-plans":   {"memberId": "20260001", "projects": "1", "competitions": "1"},
 }
@@ -412,17 +412,43 @@ func (s *Server) workbook(c *gin.Context, kind string, template bool) {
 		book.SetCellStr(sheet, cell, col.title)
 	}
 	if template {
+		items, err := service.DictionaryItems(s.Service.DB.Where("type_code LIKE ? AND enabled = ?", kind+".%", true), "")
+		if err != nil {
+			securityError(c, err)
+			return
+		}
+		choices := make(map[string][]model.DictionaryItem)
+		for _, item := range items {
+			choices[item.TypeCode] = append(choices[item.TypeCode], item)
+		}
 		book.NewSheet("填写说明")
 		book.SetCellStr("填写说明", "A1", "第一行是字段名称；ID 留空表示新增。成员使用学号，项目和竞赛使用 ID；指导老师使用唯一姓名或 ID，多值以顿号分隔。")
 		if kind == "teachers" {
 			book.SetCellStr("填写说明", "A1", "仅新增会忽略表内 ID 并自动分配。新增或更新时，ID 留空表示新增，已有老师请填写当前系统的 ID。")
 		}
-		book.SetCellStr("填写说明", "A2", "以下为示例，实际数据请填写在第一个工作表。自定义比赛、项目及枚举值按业务要求填写。")
+		book.SetCellStr("填写说明", "A2", "以下为示例，实际数据请填写在第一个工作表。自定义比赛和项目按业务要求填写。")
+		const choicesSheet = "字典选项"
+		choiceRow := 2
+		if len(items) > 0 {
+			book.SetCellStr("填写说明", "A3", "字典字段请使用「字典选项」工作表中的字典值。已有记录更新时可保留原有的停用值。")
+			book.NewSheet(choicesSheet)
+			book.SetSheetRow(choicesSheet, "A1", &[]string{"字段", "字典值", "显示名称"})
+		}
 		for i, col := range schema {
 			header, _ := excelize.CoordinatesToCellName(i+1, 4)
 			value, _ := excelize.CoordinatesToCellName(i+1, 5)
 			book.SetCellStr("填写说明", header, col.title)
-			book.SetCellStr("填写说明", value, examples[kind][col.key])
+			example := examples[kind][col.key]
+			options := choices[kind+"."+col.key]
+			if example == "" && len(options) > 0 {
+				example = options[0].Value
+			}
+			book.SetCellStr("填写说明", value, example)
+			for _, option := range options {
+				cell, _ := excelize.CoordinatesToCellName(1, choiceRow)
+				book.SetSheetRow(choicesSheet, cell, &[]string{col.title, option.Value, option.Label})
+				choiceRow++
+			}
 		}
 	} else {
 		dest := service.NewSlice(kind)

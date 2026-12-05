@@ -54,7 +54,7 @@ func securityError(c *gin.Context, err error) {
 		status, code = 403, "PASSWORD_CHANGE_REQUIRED"
 	case errors.Is(err, service.ErrForbidden), errors.Is(err, service.ErrProtectedAdmin):
 		status = 403
-	case errors.Is(err, errConflict), errors.Is(err, service.ErrBound):
+	case errors.Is(err, errConflict), errors.Is(err, service.ErrBound), errors.Is(err, errDictionaryDuplicate), errors.Is(err, errDictionaryReferenced):
 		status = 409
 	case errors.Is(err, errLimit):
 		status = 429

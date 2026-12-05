@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import type { AxiosInstance } from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import DictionaryManagement from './DictionaryManagement.vue'
 const props = defineProps<{ api: AxiosInstance }>()
 const emit = defineEmits<{ revoked: []; title: [value: string]; dictionary: []; viewIdentity: [kind: string, id: number] }>()
 const accounts = ref<any[]>([]), people = ref<any[]>([]), logs = ref<any[]>([])
@@ -10,7 +11,7 @@ const accountName=ref(''), accountIdentity=ref(''), accountRole=ref(''), account
 const peoplePage=ref(1), peopleTotal=ref(0), logPage=ref(1), logTotal=ref(0)
 const handoverId = ref<number>(), previousRole = ref('MEMBER'), bindId = ref<number>()
 const eligibleAccounts=ref<any[]>([]), eligibleMembers=ref<any[]>([])
-const restoreFile = ref<File>(), dictionary = ref<Record<string, any[]>>({})
+const restoreFile = ref<File>()
 async function run(action: () => Promise<void>) {
   try { await action() } catch (e: any) {
     if (e !== 'cancel' && e !== 'close') ElMessage.error(e.response?.data?.error || '操作失败')
@@ -81,7 +82,6 @@ async function restore() {
 onMounted(() => run(async () => {
   await loadAccounts(); await loadPeople()
   title.value = (await props.api.get('/settings')).data.title
-  dictionary.value = (await props.api.get('/dictionary')).data
 }))
 </script>
 <template>
@@ -108,7 +108,7 @@ onMounted(() => run(async () => {
     <p>首次移交前，请选择本人未绑定的成员档案并验证密码。</p><el-select v-model="bindId" filterable remote :remote-method="findEligibleMembers" @focus="findEligibleMembers('')" placeholder="搜索成员"><el-option v-for="person in eligibleMembers" :key="person.id" :value="person.id" :label="person.name+' · '+person.number"/></el-select><el-button @click="bind">绑定本人档案</el-button>
     <el-divider/><p>选择接收人和原负责人移交后的角色。</p><el-select v-model="handoverId" filterable remote :remote-method="findEligibleAccounts" @focus="findEligibleAccounts('')" placeholder="搜索接收人"><el-option v-for="account in eligibleAccounts" :key="account.id" :value="account.id" :label="account.realName+' · '+account.username"/></el-select><el-select v-model="previousRole" style="width:130px"><el-option label="成员" value="MEMBER"/><el-option label="代理" value="AGENT"/></el-select><el-button type="danger" @click="handover">移交权限</el-button>
   </el-tab-pane>
-  <el-tab-pane label="数据字典"><div v-for="(options,key) in dictionary" :key="key"><h4>{{key}}</h4><div v-for="option in options" :key="option.value"><span>{{option.value}} </span><el-input v-model="option.label" style="width:180px"/><el-input-number v-model="option.order" :min="0" :max="1000"/></div><el-button @click="run(async()=>{await api.put('/system/dictionary/'+key,{options}); emit('dictionary'); ElMessage.success('已保存')})">保存</el-button></div></el-tab-pane>
+  <el-tab-pane label="数据字典" lazy><DictionaryManagement :api="api" @changed="emit('dictionary')" /></el-tab-pane>
   <el-tab-pane label="操作日志"><el-button @click="loadLogs">刷新</el-button><el-table :data="logs"><el-table-column type="expand"><template #default="{row}"><dl style="padding:0 16px;overflow-wrap:anywhere"><dt>修改前</dt><dd>{{row.before || '—'}}</dd><dt>修改后</dt><dd>{{row.after || '—'}}</dd></dl></template></el-table-column><el-table-column prop="createdAt" label="时间"/><el-table-column prop="actor" label="操作人"/><el-table-column prop="module" label="模块"/><el-table-column prop="action" label="操作"/><el-table-column prop="objectId" label="对象 ID"/><el-table-column prop="result" label="结果"/></el-table><el-pagination v-model:current-page="logPage" :total="logTotal" :page-size="20" layout="prev, pager, next" @current-change="loadLogs"/></el-tab-pane>
   <el-tab-pane label="系统设置"><el-input v-model="title" style="width:250px"/><el-button @click="run(async()=>{await api.put('/system/settings',{title});emit('title',title)})">保存</el-button></el-tab-pane>
   <el-tab-pane label="备份恢复"><el-button @click="backup">下载备份</el-button><input type="file" accept=".db" @change="restoreFile=($event.target as HTMLInputElement).files?.[0]"/><el-button :disabled="!restoreFile" @click="restore">恢复</el-button></el-tab-pane>

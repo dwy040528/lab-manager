@@ -33,7 +33,11 @@ func signIn(t *testing.T, router http.Handler, username string) *http.Cookie {
 func TestRestoreKeepsCurrentAccessAndAudit(t *testing.T) {
 	db, r := setup(t)
 	owner := signIn(t, r, "admin")
-	member := model.Member{StudentNo: "20260001", Name: "Original", Major: "Engineering"}
+	item := model.DictionaryItem{TypeCode: service.MemberGoals, Value: "lab-research", Label: "实验室研究", Enabled: true}
+	if err := db.Create(&item).Error; err != nil {
+		t.Fatal(err)
+	}
+	member := model.Member{StudentNo: "20260001", Name: "Original", Major: "Engineering", Goals: []string{item.Value}}
 	if err := db.Create(&member).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +46,9 @@ func TestRestoreKeepsCurrentAccessAndAudit(t *testing.T) {
 		t.Fatalf("backup: %d %s", backup.Code, backup.Body)
 	}
 	if err := db.Model(&member).Update("name", "Changed").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&item).Update("enabled", false).Error; err != nil {
 		t.Fatal(err)
 	}
 	var upload bytes.Buffer
@@ -68,6 +75,9 @@ func TestRestoreKeepsCurrentAccessAndAudit(t *testing.T) {
 	}
 	if err = db.Take(&member).Error; err != nil || member.Name != "Original" {
 		t.Fatalf("member: %+v %v", member, err)
+	}
+	if err = db.Take(&item).Error; err != nil || !item.Enabled || item.Value != member.Goals[0] {
+		t.Fatalf("restored dictionary item: %+v %v", item, err)
 	}
 	if response := request(r, "GET", "/api/system/audit", nil, owner, ""); response.Code != 401 {
 		t.Fatal(response.Code)

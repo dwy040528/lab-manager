@@ -20,13 +20,14 @@ import (
 	"lab-manager/internal/service"
 )
 
-const backupVersion = 1
+const backupVersion = 2
 const backupLimit = 256 << 20
 
 var backupTables = []string{
 	"members", "teachers", "assets", "competitions", "projects", "competition_records", "development_plans",
 	"project_members", "project_teachers", "project_competitions", "competition_record_members",
 	"competition_record_teachers", "development_plan_projects", "development_plan_competitions", "settings",
+	"dictionary_types", "dictionary_items",
 }
 
 func openBackup(path string, readOnly bool) (*gorm.DB, func(), error) {
@@ -160,7 +161,7 @@ func prepareRestore(c *gin.Context) (*gorm.DB, func(), error) {
 func validateBackup(db *gorm.DB) error {
 	var version int
 	var integrity string
-	if db.Raw("PRAGMA user_version").Scan(&version).Error != nil || version != backupVersion ||
+	if db.Raw("PRAGMA user_version").Scan(&version).Error != nil || (version != 1 && version != backupVersion) ||
 		db.Raw("PRAGMA integrity_check(1)").Scan(&integrity).Error != nil || integrity != "ok" {
 		return errors.New("备份完整性或版本校验失败")
 	}
@@ -180,6 +181,10 @@ func checkForeignKeys(db *gorm.DB) error {
 }
 
 func restoreTables(tx, source *gorm.DB) error {
+	var version int
+	if err := source.Raw("PRAGMA user_version").Scan(&version).Error; err != nil {
+		return err
+	}
 	var linked []model.Member
 	if err := tx.Where("id IN (SELECT identity_id FROM admins WHERE identity_type = 'MEMBER' AND identity_id IS NOT NULL)").Find(&linked).Error; err != nil {
 		return err
@@ -231,9 +236,20 @@ func restoreTables(tx, source *gorm.DB) error {
 		}
 	}
 	for _, table := range backupTables {
+		if version == 1 && (table == "dictionary_types" || table == "dictionary_items") {
+			continue
+		}
 		if err := restoreTable(tx, source, table); err != nil {
 			return err
 		}
+	}
+	if version == 1 {
+		if err := service.SeedDictionaries(tx); err != nil {
+			return err
+		}
+	}
+	if err := service.CheckRestoredDictionaries(tx); err != nil {
+		return err
 	}
 	return checkForeignKeys(tx)
 }

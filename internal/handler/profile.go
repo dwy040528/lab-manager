@@ -40,6 +40,7 @@ func (s *Server) updateProfile(c *gin.Context) {
 		return
 	}
 	changes := map[string]any{}
+	var goals []string
 	switch a.IdentityType {
 	case model.MemberRole:
 		var req struct {
@@ -50,18 +51,11 @@ func (s *Server) updateProfile(c *gin.Context) {
 			securityError(c, err)
 			return
 		}
-		for _, goal := range req.Goals {
-			switch goal {
-			case "就业", "考研", "比赛", "其他":
-			default:
-				securityError(c, errFormat)
-				return
-			}
-		}
-		if len(req.Goals) > 4 || len(req.Direction) > 1200 || len(req.Skills) > 6000 {
+		if len(req.Direction) > 1200 || len(req.Skills) > 6000 {
 			securityError(c, errFormat)
 			return
 		}
+		goals = req.Goals
 		changes["goals"], changes["direction"], changes["skills"] = snapshot(req.Goals), strings.TrimSpace(req.Direction), strings.TrimSpace(req.Skills)
 	case model.TeacherRole:
 		var req struct{ Direction, Email, Phone string }
@@ -90,6 +84,11 @@ func (s *Server) updateProfile(c *gin.Context) {
 	err := s.write(c, entry, func(tx *gorm.DB, current model.Account) error {
 		if current.IdentityID == nil || *current.IdentityID != *a.IdentityID || current.IdentityType != a.IdentityType {
 			return errSession
+		}
+		if current.IdentityType == model.MemberRole {
+			if err := service.ValidateDictionaryChoices(tx, service.MemberGoals, *current.IdentityID, goals); err != nil {
+				return err
+			}
 		}
 		table, _ := service.IdentityTable(current.IdentityType)
 		changes["updated_at"] = time.Now().UTC()

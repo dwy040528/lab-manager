@@ -50,7 +50,14 @@ func (s *Server) Routes(staticFiles fs.FS) *gin.Engine {
 	sys.POST("/handover", require("handover", service.Manage), s.handover)
 	sys.GET("/audit", require("audit", service.Read), s.listAudit)
 	sys.PUT("/settings", require("settings", service.Manage), s.updateSettings)
-	sys.PUT("/dictionary/:key", require("dictionary", service.Manage), s.updateDictionary)
+	dictionaries := sys.Group("/dictionary", require("dictionary", service.Manage))
+	dictionaries.GET("/types", s.dictionaryTypes)
+	dictionaries.GET("/:key/items", s.dictionaryItems)
+	dictionaries.POST("/:key/items", s.saveDictionaryItem)
+	dictionaries.PUT("/:key/items/:id", s.saveDictionaryItem)
+	dictionaries.PATCH("/:key/items/:id/status", s.setDictionaryItemStatus)
+	dictionaries.DELETE("/:key/items/:id", s.deleteDictionaryItem)
+	dictionaries.PUT("/:key", s.updateDictionary)
 	sys.POST("/backup", require("database", service.Manage), s.backup)
 	sys.POST("/restore", require("database", service.Manage), s.restore)
 	for _, k := range service.BusinessModules {
@@ -152,6 +159,9 @@ func (s *Server) query(c *gin.Context, kind string) *gorm.DB {
 	}
 	if field := c.Query("field"); field != "" && key != "" {
 		if expr, ok := filters[field]; ok {
+			if filter, ok := service.FilterDynamicDictionary(q, kind+"."+field, key); ok {
+				return filter
+			}
 			if kind == "competitions" && field == "focus" {
 				if key == "是" {
 					key = "1"

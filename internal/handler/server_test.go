@@ -36,6 +36,9 @@ func setup(t *testing.T) (*gorm.DB, http.Handler) {
 	if err = service.MigrateAccounts(db); err != nil {
 		t.Fatal(err)
 	}
+	if err = service.MigrateDictionaries(db); err != nil {
+		t.Fatal(err)
+	}
 	hash, _ := bcrypt.GenerateFromPassword([]byte("password123"), bcrypt.MinCost)
 	db.Create(&model.Account{Username: "admin", PasswordHash: string(hash), Role: model.Admin, Enabled: true})
 	return db, New(db).Routes(os.DirFS(t.TempDir()))

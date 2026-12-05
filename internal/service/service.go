@@ -128,6 +128,10 @@ func checkTeachers(db *gorm.DB, teachers []model.TeacherReference) error {
 	return nil
 }
 func Validate(db *gorm.DB, entity any) error {
+	return validate(db, entity, 0)
+}
+
+func validate(db *gorm.DB, entity any, id uint) error {
 	bad := func(s string) error { return errors.New(s) }
 	switch x := entity.(type) {
 	case *model.Member:
@@ -140,10 +144,10 @@ func Validate(db *gorm.DB, entity any) error {
 		if len(x.StudentNo) > 128 || len(x.Name) > 256 {
 			return bad("学号不得超过 128 字节，姓名不得超过 256 字节")
 		}
-		if !allowed(x.Goals, "就业", "考研", "比赛", "其他") {
-			return bad("发展目标无效")
+		if err := ValidateDictionaryChoices(db, MemberGoals, id, x.Goals); err != nil {
+			return err
 		}
-		if !allowed([]string{x.Role}, "负责人", "助理", "正式", "待考核", "自定义") {
+		if !allowedEnum(MemberDuty, x.Role) {
 			return bad("职责无效")
 		}
 		if x.Role == "自定义" && !required(x.CustomRole) {
@@ -180,13 +184,13 @@ func Validate(db *gorm.DB, entity any) error {
 		if !required(x.Name) {
 			return bad("竞赛名称必填")
 		}
-		if !allowed([]string{x.MajorMode}, "待核实", "全专业", "自定义") {
+		if !allowedEnum(CompetitionMajorMode, x.MajorMode) {
 			return bad("专业方向无效")
 		}
 		if x.MajorMode == "自定义" && len(x.Majors) == 0 {
 			return bad("请填写自定义专业方向")
 		}
-		if !allowed(x.Grades, "大一", "大二", "大三", "待核实") || contains(x.Grades, "待核实") && len(x.Grades) > 1 {
+		if !allowedEnum(CompetitionGrades, x.Grades...) || contains(x.Grades, "待核实") && len(x.Grades) > 1 {
 			return bad("建议年级无效：待核实不能与其他年级同时选择")
 		}
 		if (x.MajorMode == "待核实") != contains(x.Grades, "待核实") {
@@ -196,8 +200,11 @@ func Validate(db *gorm.DB, entity any) error {
 		if !required(x.Name) || !exists(db, &model.Member{}, x.LeaderID) {
 			return bad("项目名称及有效负责人必填")
 		}
-		if !allowed(x.Natures, "比赛", "竞赛预备", "工作准备", "练习使用") || !allowed([]string{x.Progress}, "开发中", "已完成", "优化中") {
-			return bad("项目性质或进度无效")
+		if err := ValidateDictionaryChoices(db, ProjectNatures, id, x.Natures); err != nil {
+			return err
+		}
+		if !allowedEnum(ProjectProgress, x.Progress) {
+			return bad("项目进度无效")
 		}
 		for _, member := range x.Members {
 			if member.ID == x.LeaderID {
@@ -223,7 +230,7 @@ func Validate(db *gorm.DB, entity any) error {
 		if x.CompetitionID != nil && !exists(db, &model.Competition{}, *x.CompetitionID) {
 			return bad("竞赛不存在")
 		}
-		if !allowed([]string{x.Status}, "进行中", "已完成") || x.Status == "已完成" && !required(x.Result) {
+		if !allowedEnum(RecordStatus, x.Status) || x.Status == "已完成" && !required(x.Result) {
 			return bad("状态无效或已完成比赛缺少结果")
 		}
 		if !checkMembers(db, x.Members) {
@@ -261,7 +268,7 @@ func (s Service) Save(db *gorm.DB, entity any, id uint) error {
 		}
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
-		if err := Validate(tx, entity); err != nil {
+		if err := validate(tx, entity, id); err != nil {
 			return err
 		}
 		if asset, ok := entity.(*model.Asset); ok && asset.Quantity == nil {
