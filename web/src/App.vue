@@ -36,13 +36,79 @@ async function load(){const sequence=++loadSequence,kind=active.value;if(kind===
 async function loadOptions(source:string,keyword=''){const sequence=loadSequence;try{const r=await api.get('/'+source,{params:{q:keyword,pageSize:20,memberFirst:formKind.value==='development-plans'&&source==='projects'?form.value.memberId:undefined}});if(sequence!==loadSequence||!logged.value)return;const selectedIds=new Set<number>();for(const f of formModule.value?.fields||[]){if(f.source!==source)continue;const v=form.value[f.key];for(const id of Array.isArray(v)?v:[v])if(id)selectedIds.add(id)};const retained=options.value[source]!.filter(x=>selectedIds.has(x.id));const fetched=r.data.items as any[]
 const items=[...fetched,...retained.filter(x=>!fetched.some(y=>y.id===x.id))]
 options.value[source]=source==='teachers'?items.sort((a,b)=>Number(Boolean(b.labTeacher))-Number(Boolean(a.labTeacher))||b.id-a.id):items}catch{ElMessage.error('加载选项失败')}}
-function label(key:string,item:any){return key==='members'?`${item.name}（${item.studentNo}）`:key==='competitions'?`${item.name}（${item.track||'无赛道'}）`:key==='teachers'&&item.college?`${item.name}（${item.college}）`:item.name}
+function label(key:string,item:any){return key==='members'?(item.studentNo ? `${item.name}（${item.studentNo}）` : item.name):key==='competitions'?`${item.name}（${item.track||'无赛道'}）`:key==='teachers'&&item.college?`${item.name}（${item.college}）`:item.name}
 const roleTags:Record<string,'danger'|'warning'|'success'|'info'|'primary'>={
  '负责人':'danger','助理':'warning','正式':'success','待考核':'info','自定义':'primary',
 }
 function roleLabel(role:string){return dictionaryLabel('members','role',role)}
 function display(row:any,f:Field){if(f.key==='competitionId'&&!row.competitionId)return row.customCompetition||'';if(f.key==='role')return row.role==='自定义'&&row.customRole?row.customRole:roleLabel(row.role);if(f.key==='majorMode'&&row.majorMode==='自定义')return (row.majors||[]).join('、')||'自定义';const v=row[f.key];if(f.kind==='relation')return(v||[]).map((x:any)=>f.source==='teachers'?x.name:label(f.source!,x)).join('、');if(f.kind==='ref')return row[f.object!]?label(f.source!,row[f.object!]):'';if(Array.isArray(v))return v.map(x=>typeof x==='string'?dictionaryLabel(active.value,f.key,x):x).join('、');if(typeof v==='boolean')return v?'是':'否';return typeof v==='string'?dictionaryLabel(active.value,f.key,v):v??''}
-function edit(row?:any,kind=active.value){void loadDictionaries();formKind.value=kind;form.value={};options.value={};for(const f of formModule.value!.fields){let v=row?.[f.key];if(f.source)options.value[f.source]??=[];if(f.kind==='text-list')v=(v||[]).join('、');if(f.kind==='relation'){for(const item of v||[])options.value[f.source!]!.push(item);v=(v||[]).map((x:any)=>x.id)}else if(f.kind==='ref'&&row?.[f.object!])options.value[f.source!]!.push(row[f.object!]);form.value[f.key]=v??(['multi','tags','relation'].includes(f.kind||'')?[]:f.kind==='boolean'?false:'')};if(!row){if(kind==='assets')form.value.quantity=1;if(kind==='members')form.value.role='待考核';if(kind==='projects')form.value.progress='开发中';if(role.value==='TEACHER'&&identityId.value&&['projects','competition-records'].includes(kind)){form.value.teachers=[identityId.value];options.value.teachers=[{id:identityId.value,name:realName.value}]};if(kind==='competitions'){form.value.majorMode='待核实';form.value.grades=['待核实']};if(kind==='competition-records'){form.value.status='进行中';form.value.projectMode='无';form.value.year=new Date().getFullYear()}};if(kind==='competition-records'&&row?.customCompetition&&!row.competitionId)form.value.competitionId='outside-library';form.value.id=row?.id;dialog.value=true;for(const key of Object.keys(options.value))loadOptions(key)}
+function edit(row?: any, kind = active.value) {
+  void loadDictionaries()
+  formKind.value = kind
+  form.value = {}
+  options.value = {}
+  for (const field of formModule.value!.fields) {
+    let value = row?.[field.key]
+    if (field.source) options.value[field.source] ??= []
+    if (field.kind === 'text-list') value = (value || []).join('、')
+    if (field.kind === 'relation') {
+      options.value[field.source!]!.push(...(value || []))
+      value = (value || []).map((item: { id: number }) => item.id)
+    } else if (field.kind === 'ref' && row?.[field.object!]) {
+      options.value[field.source!]!.push(row[field.object!])
+    }
+    form.value[field.key] = value ?? (
+      ['multi', 'tags', 'relation'].includes(field.kind || '') ? [] : field.kind === 'boolean' ? false : ''
+    )
+  }
+  if (!row) {
+    if (kind === 'assets') form.value.quantity = 1
+    if (kind === 'members') form.value.role = '待考核'
+    if (kind === 'projects') form.value.progress = '开发中'
+    if (kind === 'competitions') {
+      form.value.majorMode = '待核实'
+      form.value.grades = ['待核实']
+    }
+    if (kind === 'competition-records') {
+      form.value.status = '进行中'
+      form.value.projectMode = '无'
+      form.value.year = new Date().getFullYear()
+    }
+    const self = identityId.value
+    if (self && (kind === 'projects' || kind === 'competition-records')) {
+      if (role.value === 'TEACHER') {
+        form.value.teachers = [self]
+        options.value.teachers = [{ id: self, name: realName.value }]
+      } else if (role.value === 'MEMBER') {
+        if (kind === 'projects') form.value.leaderId = self
+        else form.value.members = [self]
+        options.value.members = [{ id: self, name: realName.value || '本人' }]
+      }
+    }
+  }
+  if (kind === 'competition-records' && row?.customCompetition && !row.competitionId) {
+    form.value.competitionId = 'outside-library'
+  }
+  form.value.id = row?.id
+  dialog.value = true
+  for (const key of Object.keys(options.value)) void loadOptions(key)
+}
+
+function lockedMemberID(field: Field) {
+  if (role.value !== 'MEMBER' || form.value.id) return undefined
+  const ownLeader = formKind.value === 'projects' && field.key === 'leaderId'
+  const ownParticipation = formKind.value === 'competition-records' && field.key === 'members'
+  return ownLeader || ownParticipation ? identityId.value ?? undefined : undefined
+}
+
+function updateRelation(field: Field, value: number | string | number[] | null | undefined) {
+  const self = lockedMemberID(field)
+  if (self === undefined) form.value[field.key] = value
+  else if (field.kind === 'relation') {
+    const otherIDs = Array.isArray(value) ? value.filter(id => id !== self) : []
+    form.value[field.key] = [self, ...otherIDs]
+  }
+}
 function visible(f:Field){return !(formKind.value==='development-plans'&&f.key==='memberId')&&(!f.when||f.when(form.value))}
 function fieldOptions(f:Field){
  const items=options.value[f.source!]||[]
@@ -229,7 +295,7 @@ onMounted(async()=>{if(!route.meta.public){try{setSession((await api.get('/auth/
 <div v-if="logged && !route.meta.public" class="shell"><aside><div class="brand"><span>实</span><div>实验室管理<small>LAB MANAGEMENT</small></div></div><div class="nav-label">工作空间</div><button :class="{active:active==='dashboard'}" @click="active='dashboard'">▦ <span>首页概览</span></button><button v-for="m in navModules" :key="m.key" :class="{active:active===m.key}" @click="active=m.key">{{m.icon}} <span>{{m.title}}</span></button><div class="side-note">LAB WORKSPACE<br><span>实验室内部管理系统</span></div></aside>
 <main><header><div><strong>{{systemTitle}}</strong><span class="header-sub"> / {{current?.title||'首页概览'}}</span></div><div><span>{{username}} {{realName}}</span> <el-tag v-if="logged" type="success" effect="plain">{{({ADMIN:"负责人",AGENT:"代理",TEACHER:"教师",MEMBER:"普通成员"} as Record<string,string>)[role] || role}}</el-tag><span v-else class="visitor">访客阅览</span><el-button v-if="role==='AGENT'" text @click="codesOpen=true">注册码</el-button><el-button text @click="openProfile">个人中心</el-button><el-button v-if="canManageSystem" text @click="systemOpen=true">系统管理</el-button><el-button v-if="logged && role !== &quot;&quot;" text @click="passwordOpen=true">修改密码</el-button><el-button text @click="logged?logout():loginOpen=true">{{logged?'退出登录':'管理员登录'}}</el-button></div></header>
 <div class="content"><template v-if="route.path==='/forbidden'"><el-result icon="warning" title="无权访问"><template #extra><el-button @click="router.push('/')">返回首页</el-button></template></el-result></template><template v-else-if="active==='dashboard'"><Dashboard :stats="stats" @navigate="active=$event"/></template>
-<template v-else><div class="heading"><div><div class="eyebrow">WORKSPACE / {{current?.key.toUpperCase()}}</div><h1>{{current?.title}}</h1><p>{{current?.description}}</p></div><div v-if="can(active,'import') || can(active,'export') || can(active,'manage')" class="module-actions"><el-button v-if="can(active,'import')" @click="downloadTemplate()">下载模板</el-button><el-button v-if="can(active,'export')" @click="openExport()">{{active==='members'?'导出成员名单':active==='assets'?'导出资产名单':'导出'}}</el-button><el-button v-if="active==='members'&&can('development-plans','export')" @click="openExport('development-plans')">导出发展方向</el-button><el-button v-if="can(active,'import')" @click="openImport()">导入</el-button><el-button v-if="can(active,'manage') && active!=='development-plans'" type="primary" @click="edit()">＋ 新增{{objectName(current?.title)}}</el-button></div></div><section class="panel">
+<template v-else><div class="heading"><div><div class="eyebrow">WORKSPACE / {{current?.key.toUpperCase()}}</div><h1>{{current?.title}}</h1><p>{{current?.description}}</p></div><div v-if="can(active,'import') || can(active,'export') || can(active,'create')" class="module-actions"><el-button v-if="can(active,'import')" @click="downloadTemplate()">下载模板</el-button><el-button v-if="can(active,'export')" @click="openExport()">{{active==='members'?'导出成员名单':active==='assets'?'导出资产名单':'导出'}}</el-button><el-button v-if="active==='members'&&can('development-plans','export')" @click="openExport('development-plans')">导出发展方向</el-button><el-button v-if="can(active,'import')" @click="openImport()">导入</el-button><el-button v-if="can(active,'create') && active!=='development-plans'" type="primary" @click="edit()">＋ 新增{{objectName(current?.title)}}</el-button></div></div><section class="panel">
 <QueryPanel :key="active" :api="api" :fields="activeQueryFields" :dictionaries="dictionaries" :loading="listLoading" @submit="submitQuery" />
 <div class="toolbar"><span class="spacer"/><template v-if="can(active,'export')&&exportSelection.length"><span class="count">已勾选 {{exportSelection.length}} 条</span><el-button link @click="exportTable?.clearSelection()">清空勾选</el-button></template><span class="count">共 {{total}} 条记录</span></div><el-table :key="active" ref="exportTable" v-loading="listLoading" :data="rows" row-key="id" stripe empty-text="没有符合条件的记录" @selection-change="selectExportRows"><el-table-column v-if="can(active,'export')" type="selection" :reserve-selection="true" width="50"/><el-table-column v-for="f in current?.fields.filter(x=>x.list)" :key="f.key" :label="f.label" min-width="140" show-overflow-tooltip><template #default="scope"><el-tag v-if="f.key==='focus' && scope.row.focus" type="warning" effect="light">重点关注</el-tag><el-tag v-else-if="f.key==='competitionId'&&!scope.row.competitionId&&scope.row.customCompetition" type="info">{{scope.row.customCompetition}}</el-tag><el-tag v-else-if="f.key==='role'&&scope.row.role" :type="roleTags[scope.row.role]">{{display(scope.row,f)}}</el-tag><template v-else>{{display(scope.row,f)}}</template></template></el-table-column><el-table-column label="操作" width="160" fixed="right"><template #default="scope"><el-button link type="primary" @click="showDetail(scope.row)">详情</el-button><template v-if="can(active,'manage')"><el-button link type="primary" @click="edit(scope.row)">编辑</el-button><el-button v-if="canDeleteCurrent" link type="danger" @click="remove(scope.row)">删除</el-button></template></template></el-table-column></el-table><div class="pagination"><el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next"/></div></section></template></div></main></div>
 <el-dialog v-model="codesOpen" title="成员注册码" width="min(700px,96vw)" destroy-on-close><RegistrationCodes v-if="codesOpen" :api="api"/></el-dialog>
@@ -257,7 +323,14 @@ onMounted(async()=>{if(!route.meta.public){try{setSession((await api.get('/auth/
 </el-dialog>
 <el-dialog v-model="loginOpen" :show-close="false" :close-on-click-modal="false" :close-on-press-escape="false" title="登录" width="400"><el-form label-position="top"><el-form-item label="账号"><el-input v-model="credentials.username" autocomplete="username"/></el-form-item><el-form-item label="密码"><el-input v-model="credentials.password" type="password" show-password autocomplete="current-password" @keyup.enter="login"/></el-form-item></el-form><template #footer><el-button :disabled="loggingIn" @click="router.push('/register')">注册</el-button><el-button type="primary" :loading="loggingIn" @click="login">登录</el-button></template></el-dialog>
 <el-dialog v-model="registerOpen" @closed="registration.password='';registration.confirmPassword='';registration.code=''" :show-close="false" :close-on-click-modal="false" :close-on-press-escape="false" title="账号注册" width="440"><el-form label-position="top"><el-form-item label="身份"><el-select v-model="registration.identityType"><el-option label="实验室成员" value="MEMBER"/><el-option label="教师" value="TEACHER"/></el-select></el-form-item><el-form-item label="学号或工号"><el-input v-model="registration.number"/></el-form-item><el-form-item label="姓名"><el-input v-model="registration.name"/></el-form-item><el-form-item label="注册码"><el-input v-model="registration.code"/></el-form-item><el-form-item label="用户名"><el-input v-model="registration.username"/></el-form-item><el-form-item label="密码"><el-input v-model="registration.password" type="password"/></el-form-item><el-form-item label="确认密码"><el-input v-model="registration.confirmPassword" type="password"/></el-form-item></el-form><template #footer><el-button :disabled="registering" @click="router.push('/login')">返回登录</el-button><el-button type="primary" :loading="registering" @click="register">注册</el-button></template></el-dialog>
-<el-dialog v-model="dialog" :title="(form.id?'编辑':'新增')+objectName(formModule?.title)" width="min(680px, calc(100vw - 32px))" destroy-on-close><el-form label-position="top" class="form-grid"><template v-for="f in formModule?.fields" :key="f.key"><el-form-item v-if="visible(f)" :label="f.label" :required="f.required" :class="{wide:f.kind==='textarea'}"><el-input v-if="!f.kind||f.kind==='text'||f.kind==='text-list'" v-model="form[f.key]" :placeholder="f.kind==='text-list'?'多个内容请用顿号或逗号分隔':''"/><el-input v-else-if="f.kind==='textarea'" v-model="form[f.key]" type="textarea" :rows="3"/><el-input-number v-else-if="f.kind==='number'" v-model="form[f.key]" :min="f.key==='quantity'?0:1900" :max="f.key==='quantity'?Number.MAX_SAFE_INTEGER:9999" :precision="0"/><el-date-picker v-else-if="f.kind==='date'" v-model="form[f.key]" type="date" value-format="YYYY-MM-DD"/><el-switch v-else-if="f.kind==='boolean'" v-model="form[f.key]"/><el-select v-else-if="f.kind==='select'||f.kind==='multi'" v-model="form[f.key]" :multiple="f.kind==='multi'" clearable @change="changeCompetitionField(f.key,$event)"><el-option v-for="o in dictionaryOptions(formKind, f.key, form[f.key])" :key="o.value" :label="o.label" :value="o.value"/></el-select><el-select v-else-if="f.kind==='tags'" v-model="form[f.key]" multiple filterable allow-create default-first-option placeholder="输入后按回车添加"/><el-select v-else-if="f.kind==='ref'||f.kind==='relation'" v-model="form[f.key]" :multiple="f.kind==='relation'" filterable remote :remote-method="(value:string)=>loadOptions(f.source!,value)" clearable><el-option v-if="f.key==='competitionId'" label="不在竞赛库中" value="outside-library"/><el-option v-for="o in fieldOptions(f)" :key="o.id" :label="label(f.source!,o)" :value="o.id"/></el-select></el-form-item></template></el-form><template #footer><el-button @click="dialog=false">取消</el-button><el-button type="primary" :loading="busy" @click="save">保存</el-button></template></el-dialog>
+<el-dialog v-model="dialog" :title="(form.id?'编辑':'新增')+objectName(formModule?.title)" width="min(680px, calc(100vw - 32px))" destroy-on-close><el-form label-position="top" class="form-grid"><template v-for="f in formModule?.fields" :key="f.key"><el-form-item v-if="visible(f)" :label="f.label" :required="f.required" :class="{wide:f.kind==='textarea'}"><el-input v-if="!f.kind||f.kind==='text'||f.kind==='text-list'" v-model="form[f.key]" :placeholder="f.kind==='text-list'?'多个内容请用顿号或逗号分隔':''"/><el-input v-else-if="f.kind==='textarea'" v-model="form[f.key]" type="textarea" :rows="3"/><el-input-number v-else-if="f.kind==='number'" v-model="form[f.key]" :min="f.key==='quantity'?0:1900" :max="f.key==='quantity'?Number.MAX_SAFE_INTEGER:9999" :precision="0"/><el-date-picker v-else-if="f.kind==='date'" v-model="form[f.key]" type="date" value-format="YYYY-MM-DD"/><el-switch v-else-if="f.kind==='boolean'" v-model="form[f.key]"/><el-select v-else-if="f.kind==='select'||f.kind==='multi'" v-model="form[f.key]" :multiple="f.kind==='multi'" clearable @change="changeCompetitionField(f.key,$event)"><el-option v-for="o in dictionaryOptions(formKind, f.key, form[f.key])" :key="o.value" :label="o.label" :value="o.value"/></el-select><el-select v-else-if="f.kind==='tags'" v-model="form[f.key]" multiple filterable allow-create default-first-option placeholder="输入后按回车添加"/><template v-else-if="f.kind==='ref'||f.kind==='relation'">
+  <el-select :model-value="form[f.key]" :multiple="f.kind==='relation'" :disabled="f.kind==='ref' && lockedMemberID(f)!==undefined"
+    filterable remote :remote-method="(value:string)=>loadOptions(f.source!,value)" clearable @update:model-value="updateRelation(f,$event)">
+    <el-option v-if="f.key==='competitionId'" label="不在竞赛库中" value="outside-library"/>
+    <el-option v-for="o in fieldOptions(f)" :key="o.id" :label="label(f.source!,o)" :value="o.id" :disabled="o.id===lockedMemberID(f)"/>
+  </el-select>
+  <small v-if="lockedMemberID(f)!==undefined" class="form-hint">{{ f.kind==='relation' ? '参赛成员须包含本人。' : '新增项目由本人担任负责人。' }}</small>
+</template></el-form-item></template></el-form><template #footer><el-button @click="dialog=false">取消</el-button><el-button type="primary" :loading="busy" @click="save">保存</el-button></template></el-dialog>
 <el-drawer class="record-detail" v-model="detailOpen" :title="current?.title+'详情'" size="540"><el-descriptions :column="1" border><el-descriptions-item v-for="f in current?.fields.filter(field=>field.key!=='customCompetition'&&field.detail!==false&&(active!=='members'||role!=='MEMBER'||Object.hasOwn(selected,field.key)))" :key="f.key" :label="f.label"><template v-if="f.kind==='ref'&&selected[f.object!]"><el-button link type="primary" @click="openRelated(f.source!,selected[f.object!])">{{label(f.source!,selected[f.object!])}}</el-button></template><template v-else-if="f.kind==='relation'&&f.source!=='teachers'&&selected[f.key]?.length"><el-button v-for="item in selected[f.key]" :key="item.id" link type="primary" @click="openRelated(f.source!,item)">{{label(f.source!,item)}}</el-button></template><el-tag v-else-if="f.key==='competitionId'&&!selected.competitionId&&selected.customCompetition" type="info">{{selected.customCompetition}}</el-tag><el-tag v-else-if="f.key==='role'&&selected.role" :type="roleTags[selected.role]">{{display(selected,f)}}</el-tag><template v-else>{{display(selected,f)||'—'}}</template></el-descriptions-item></el-descriptions>
 <section v-if="active==='members'&&related.plans&&(role!=='MEMBER'||selected.id===identityId)" id="member-development-plan">
 <h3>发展方向</h3>
@@ -277,6 +350,7 @@ onMounted(async()=>{if(!route.meta.public){try{setSession((await api.get('/auth/
 
 <style scoped>
 .heading { flex-wrap: wrap; gap: 12px; }
+.form-hint { width: 100%; color: var(--el-text-color-secondary); }
 .module-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .module-actions .el-button + .el-button { margin-left: 0; }
 </style>

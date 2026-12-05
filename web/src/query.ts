@@ -77,7 +77,7 @@ const configs: Record<string, QueryField[]> = {
   ],
   teachers: [
     text('name', '姓名'), text('college', '学院'), text('direction', '指导方向'),
-    hide(text('staffNo', '工号', true), 'MEMBER'), hide(text('title', '职称', true), 'MEMBER'),
+    text('staffNo', '工号', true), text('title', '职称', true), text('email', '邮箱', true), text('phone', '手机号', true),
     hide(choose('labTeacher', '实验室指导老师', yesNo, true), 'MEMBER'),
     hide(choose('inactive', '档案状态', inactivity, true), 'MEMBER'),
     ...sort(value('姓名', 'name'), value('学院', 'college')),

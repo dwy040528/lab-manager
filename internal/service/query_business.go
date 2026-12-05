@@ -125,7 +125,7 @@ func (f CompetitionQuery) Filter(_ *gorm.DB, q *gorm.DB, _ model.Account) (*gorm
 	q = QueryText(q, "competitions.organizer", f.Organizer)
 	q = QuerySet(q, "competitions.major_mode IN ?", f.MajorModes)
 	q = queryJSONValues(q, "competitions.grades", f.Grades)
-	return QueryBool(q, "competitions.focus = ?", f.Focus), nil
+	return QueryBool(q, "COALESCE(competitions.focus, 0) = ?", f.Focus), nil
 }
 
 type CompetitionRecordQuery struct {
@@ -174,12 +174,14 @@ type TeacherQuery struct {
 	College    string `form:"college" binding:"max=160"`
 	Direction  string `form:"direction" binding:"max=160"`
 	Title      string `form:"title" binding:"max=160"`
+	Email      string `form:"email" binding:"max=160"`
+	Phone      string `form:"phone" binding:"max=160"`
 	LabTeacher *bool  `form:"labTeacher"`
 	Inactive   *bool  `form:"inactive"`
 }
 
 func (f TeacherQuery) Filter(_ *gorm.DB, q *gorm.DB, a model.Account) (*gorm.DB, error) {
-	if a.Role == model.MemberRole && (f.StaffNo != "" || f.Title != "" || f.LabTeacher != nil || f.Inactive != nil) {
+	if a.Role == model.MemberRole && (f.LabTeacher != nil || f.Inactive != nil) {
 		return nil, ErrForbidden
 	}
 	q = QueryText(q, "teachers.name", f.Name)
@@ -187,6 +189,8 @@ func (f TeacherQuery) Filter(_ *gorm.DB, q *gorm.DB, a model.Account) (*gorm.DB,
 	q = QueryText(q, "teachers.college", f.College)
 	q = QueryText(q, "teachers.direction", f.Direction)
 	q = QueryText(q, "teachers.title", f.Title)
+	q = QueryText(q, "teachers.email", f.Email)
+	q = QueryText(q, "teachers.phone", f.Phone)
 	q = QueryBool(q, "teachers.lab_teacher = ?", f.LabTeacher)
 	return QueryBool(q, "teachers.inactive = ?", f.Inactive), nil
 }

@@ -74,7 +74,7 @@ func (s *Server) Routes(staticFiles fs.FS) *gin.Engine {
 		}
 		g.POST("/import/preview", require(k, service.Import), func(c *gin.Context) { s.importFile(c, k, true) })
 		g.POST("/import", require(k, service.Import), func(c *gin.Context) { s.importFile(c, k, false) })
-		g.POST("", require(k, service.Manage), func(c *gin.Context) { s.save(c, k, false) })
+		g.POST("", require(k, service.Create), func(c *gin.Context) { s.save(c, k, false) })
 		g.PUT("/:id", require(k, service.Manage), func(c *gin.Context) { s.save(c, k, true) })
 		g.DELETE("/:id", require(k, service.Manage), func(c *gin.Context) { s.remove(c, k) })
 	}
@@ -137,9 +137,6 @@ func (s *Server) legacySearch(q *gorm.DB, kind string, a model.Account, key, fie
 	memberDirectory := a.Role == model.MemberRole && kind == "members"
 	if memberDirectory {
 		cols = []string{"name", "student_no", "major", "role"}
-	}
-	if a.Role == model.MemberRole && kind == "teachers" {
-		cols, filters = []string{"name", "college", "direction"}, nil
 	}
 	if a.Role == model.TeacherRole && kind == "members" {
 		cols, filters = []string{"name", "student_no", "major", "role"}, nil

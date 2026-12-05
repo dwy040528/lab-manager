@@ -2,13 +2,16 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"lab-manager/internal/model"
+	"slices"
 
 	"gorm.io/gorm"
 )
 
 const (
 	Read   = "read"
+	Create = "create"
 	Manage = "manage"
 	Import = "import"
 	Export = "export"
@@ -36,12 +39,12 @@ func Allowed(role, module, action string) bool {
 		case "projects", "competition-records", "competitions":
 			return true
 		case "members", "assets":
-			return action == Read || action == Export
+			return action == Read || action == Export || action == Create
 		case "teachers":
 			return action == Read
 		}
 	case model.MemberRole:
-		return action == Read
+		return action == Read || action == Create && (module == "projects" || module == "competition-records" || module == "assets")
 	}
 	return false
 }
@@ -100,6 +103,14 @@ func PreloadVisible(q *gorm.DB, a model.Account, kind string) *gorm.DB {
 
 // SaveAs applies the same ownership and personnel rules to forms and workbook rows.
 func (s Service) SaveAs(tx *gorm.DB, a model.Account, kind string, entity any, id uint) error {
+	if a.Role == model.MemberRole {
+		if id != 0 || a.IdentityID == nil || a.IdentityType != model.MemberRole || !Allowed(a.Role, kind, Create) {
+			return ErrForbidden
+		}
+		if err := prepareMemberCreation(tx, a, entity); err != nil {
+			return err
+		}
+	}
 	if id != 0 {
 		if err := CheckScope(tx, a, kind, id); err != nil {
 			return err
@@ -166,6 +177,45 @@ func (s Service) SaveAs(tx *gorm.DB, a model.Account, kind string, entity any, i
 			return err
 		}
 		return UpdateIdentityAccess(tx, a, identityType, before, after)
+	}
+	return nil
+}
+
+func prepareMemberCreation(tx *gorm.DB, a model.Account, entity any) error {
+	self := *a.IdentityID
+	var members []model.Member
+	switch record := entity.(type) {
+	case *model.Asset:
+		record.Base = model.Base{}
+	case *model.Project:
+		if record.LeaderID != self {
+			return fmt.Errorf("成员新增项目时，项目负责人须为本人（%w）", ErrForbidden)
+		}
+		record.Base = model.Base{}
+		record.Leader = model.Member{}
+		members = record.Members
+		for i, competition := range record.Competitions {
+			record.Competitions[i] = model.Competition{Base: model.Base{ID: competition.ID}}
+		}
+	case *model.CompetitionRecord:
+		if !slices.ContainsFunc(record.Members, func(member model.Member) bool { return member.ID == self }) {
+			return fmt.Errorf("成员新增参赛记录时，参赛成员须包含本人（%w）", ErrForbidden)
+		}
+		if record.ProjectID != nil {
+			if err := CheckScope(tx, a, "projects", *record.ProjectID); err != nil {
+				return err
+			}
+		}
+		record.Base = model.Base{}
+		record.Project = nil
+		record.Competition = nil
+		members = record.Members
+	default:
+		return ErrForbidden
+	}
+	// Creation links to existing records by ID. Nested payloads must not replace them.
+	for i, member := range members {
+		members[i] = model.Member{Base: model.Base{ID: member.ID}}
 	}
 	return nil
 }

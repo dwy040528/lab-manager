@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import type { AxiosInstance } from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { formatDateTime } from '../dateTime'
+import { showRegistrationCode } from '../registrationCodeDialog'
 import QueryPanel from './QueryPanel.vue'
 import { queryFields, queryParams, type QueryValues } from '../query'
 const props = defineProps<{api: AxiosInstance}>()
@@ -38,7 +39,7 @@ async function change(person:any, issue:boolean) {
     await ElMessageBox.confirm((issue?'生成':'撤销') + person.name + '的注册码？','确认操作')
     const path = '/registration-codes/MEMBER/' + person.id
     const response = issue ? await props.api.post(path) : await props.api.delete(path)
-    if(issue) await ElMessageBox.alert(response.data.code,'注册码仅显示一次，有效期 24 小时')
+    if(issue) await showRegistrationCode(response.data.code)
     await load()
   } catch(e:any) { if(e !== 'cancel' && e !== 'close') ElMessage.error(e.response?.data?.error || '操作失败') }
 }

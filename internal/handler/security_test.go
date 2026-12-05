@@ -782,6 +782,32 @@ func TestRoleEndpointMatrix(t *testing.T) {
 			}
 		}
 	}
+	for _, tc := range []struct {
+		role, method, path, body string
+		status                   int
+	}{
+		{"teacher", "POST", "/api/members", `{"studentNo":"203","name":"教师新增成员","major":"工学","role":"正式"}`, 200},
+		{"teacher", "POST", "/api/assets", `{"name":"教师新增资产","quantity":2}`, 200},
+		{"member", "POST", "/api/assets", `{"name":"成员新增资产","quantity":3}`, 200},
+		{"member", "POST", "/api/assets", `{"name":"无效数量","quantity":-1}`, 400},
+		{"member", "POST", "/api/members", `{"studentNo":"204","name":"普通成员新增成员","major":"工学","role":"正式"}`, 403},
+		{"teacher", "PUT", "/api/members/3", `{"name":"尝试编辑"}`, 403},
+		{"teacher", "DELETE", "/api/members/3", "", 403},
+		{"teacher", "PUT", "/api/assets/1", `{"name":"尝试编辑"}`, 403},
+		{"teacher", "DELETE", "/api/assets/1", "", 403},
+		{"member", "PUT", "/api/assets/2", `{"name":"尝试编辑"}`, 403},
+		{"member", "DELETE", "/api/assets/2", "", 403},
+	} {
+		r := request(router, tc.method, tc.path, []byte(tc.body), cookies[tc.role], "application/json")
+		if r.Code != tc.status {
+			t.Errorf("%s %s %s: got %d want %d: %s", tc.role, tc.method, tc.path, r.Code, tc.status, r.Body)
+		}
+	}
+	var assets []model.Asset
+	if err := db.Order("id").Find(&assets).Error; err != nil || len(assets) != 2 ||
+		assets[0].Name != "教师新增资产" || assets[1].Name != "成员新增资产" {
+		t.Fatalf("created assets: %+v %v", assets, err)
+	}
 }
 func TestTeacherExcelScopeAndRollback(t *testing.T) {
 	db, router := setup(t)
@@ -1364,7 +1390,8 @@ func TestTeacherDirectoryVisibilityByRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	staff := "T-01"
-	teacher := model.Teacher{Name: "Teacher", StaffNo: &staff, Email: "teacher@example.test", Phone: "123456", Notes: "teacher note"}
+	teacher := model.Teacher{Name: "Teacher", StaffNo: &staff, College: "工学院", Title: "副教授",
+		Email: "teacher@example.test", Phone: "123456", Notes: "teacher note"}
 	if err := db.Create(&teacher).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -1378,13 +1405,20 @@ func TestTeacherDirectoryVisibilityByRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"agent", "teacher", "member"} {
-		r := request(router, "GET", "/api/teachers/1", nil, signIn(t, router, name), "")
-		if r.Code != 200 {
-			t.Fatalf("%s: %d %s", name, r.Code, r.Body)
-		}
-		contains := bytes.Contains(r.Body.Bytes(), []byte("teacher@example.test"))
-		if contains != (name != "member") {
-			t.Fatalf("%s visibility: %s", name, r.Body)
+		cookie := signIn(t, router, name)
+		for _, path := range []string{"/api/teachers", "/api/teachers/1"} {
+			r := request(router, "GET", path, nil, cookie, "")
+			if r.Code != 200 {
+				t.Fatalf("%s %s: %d %s", name, path, r.Code, r.Body)
+			}
+			for _, value := range []string{staff, teacher.College, teacher.Title, teacher.Email, teacher.Phone} {
+				if !bytes.Contains(r.Body.Bytes(), []byte(value)) {
+					t.Fatalf("%s %s missing %s: %s", name, path, value, r.Body)
+				}
+			}
+			if name == "member" && bytes.Contains(r.Body.Bytes(), []byte(teacher.Notes)) {
+				t.Fatalf("member saw teacher note: %s", r.Body)
+			}
 		}
 	}
 }
@@ -1395,7 +1429,7 @@ func TestTeacherSearchRespectsVisibleFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	staff := "T-801"
-	teacher := model.Teacher{Name: "Teacher", StaffNo: &staff, Email: "search-only@example.test"}
+	teacher := model.Teacher{Name: "Teacher", StaffNo: &staff, Email: "search-only@example.test", Phone: "123456", Notes: "hidden teacher note"}
 	if err := db.Create(&teacher).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -1407,12 +1441,11 @@ func TestTeacherSearchRespectsVisibleFields(t *testing.T) {
 	if err := db.Create(&accounts).Error; err != nil {
 		t.Fatal(err)
 	}
-	path := "/api/teachers?q=" + url.QueryEscape(teacher.Email)
 	for _, name := range []string{"agent", "member"} {
-		response := request(router, "GET", path, nil, signIn(t, router, name), "")
-		if response.Code != 200 || bytes.Contains(response.Body.Bytes(), []byte("Teacher")) != (name == "agent") {
-			t.Fatalf("%s search: %d %s", name, response.Code, response.Body)
-		}
+		cookie := signIn(t, router, name)
+		assertQueryPage(t, router, cookie, filterPath("teachers", "q", teacher.Email), 1, teacher.ID)
+		assertQueryPage(t, router, cookie, filterPath("teachers", "staffNo", staff, "phone", "3456", "email", "search-only"), 1, teacher.ID)
+		assertQueryPage(t, router, cookie, filterPath("teachers", "q", teacher.Notes), 0)
 	}
 }
 func TestDictionaryRejectsDuplicateLabels(t *testing.T) {

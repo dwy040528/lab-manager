@@ -41,7 +41,7 @@ func sessionData(a model.Account, name, csrf string) gin.H {
 	if !a.MustChangePassword {
 		for _, m := range modules {
 			caps[m] = map[string]bool{}
-			for _, action := range []string{service.Read, service.Manage, service.Import, service.Export} {
+			for _, action := range []string{service.Read, service.Create, service.Manage, service.Import, service.Export} {
 				caps[m][action] = service.Allowed(a.Role, m, action)
 			}
 		}
@@ -74,7 +74,8 @@ func visibleRecord(a model.Account, record any) any {
 		}
 	case model.Teacher:
 		if member {
-			return gin.H{"id": x.ID, "name": x.Name, "college": x.College, "direction": x.Direction}
+			return gin.H{"id": x.ID, "name": x.Name, "staffNo": x.StaffNo, "college": x.College,
+				"title": x.Title, "email": x.Email, "phone": x.Phone, "direction": x.Direction}
 		}
 	case model.Asset:
 		if member {

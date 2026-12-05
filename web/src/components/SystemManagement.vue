@@ -6,6 +6,7 @@ import DictionaryManagement from './DictionaryManagement.vue'
 import QueryPanel from './QueryPanel.vue'
 import { queryFields, queryParams, type QueryValues } from '../query'
 import { formatDateTime } from '../dateTime'
+import { showRegistrationCode } from '../registrationCodeDialog'
 const props = defineProps<{ api: AxiosInstance }>()
 const emit = defineEmits<{ revoked: []; title: [value: string]; dictionary: []; viewIdentity: [kind: string, id: number] }>()
 const accounts = ref<any[]>([]), people = ref<any[]>([]), logs = ref<any[]>([])
@@ -78,7 +79,7 @@ async function code(row: any, issue: boolean) {
     await ElMessageBox.confirm((issue ? '生成或重新生成' : '撤销') + row.name + ' 的注册码？', '确认操作')
     const url = '/registration-codes/' + peopleFilters.value.identityType + '/' + row.id
     const result = issue ? await props.api.post(url) : await props.api.delete(url)
-    if (issue) await ElMessageBox.alert(result.data.code, '注册码仅显示一次，有效期 24 小时')
+    if (issue) await showRegistrationCode(result.data.code)
     await loadPeople()
   })
 }

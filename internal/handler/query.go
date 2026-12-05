@@ -86,7 +86,7 @@ var businessSorts = map[string]struct {
 	"members":             {map[string]string{"id": "id", "name": "name", "studentNo": "student_no"}, []string{"CASE role WHEN '负责人' THEN 0 WHEN '助理' THEN 1 WHEN '正式' THEN 2 WHEN '待考核' THEN 3 WHEN '自定义' THEN 4 ELSE 5 END", "student_no ASC", "id DESC"}},
 	"assets":              {map[string]string{"id": "id", "name": "name", "quantity": "quantity"}, []string{"id DESC"}},
 	"projects":            {map[string]string{"id": "id", "name": "name"}, []string{"id DESC"}},
-	"competitions":        {map[string]string{"id": "id", "name": "name", "track": "track"}, []string{"id DESC"}},
+	"competitions":        {map[string]string{"id": "id", "name": "name", "track": "track"}, []string{"COALESCE(focus, 0) DESC", "id ASC"}},
 	"competition-records": {map[string]string{"id": "id", "year": "year"}, []string{"id DESC"}},
 	"teachers":            {map[string]string{"id": "id", "name": "name", "college": "college"}, []string{"COALESCE(lab_teacher, 0) DESC", "id DESC"}},
 	"development-plans":   {map[string]string{"id": "id", "memberId": "member_id"}, []string{"id DESC"}},

@@ -182,7 +182,7 @@ func TestCombinedQueryAuthorization(t *testing.T) {
 		cookie *http.Cookie
 		path   string
 	}{
-		{member, filterPath("assets", "usage", "hidden")}, {member, filterPath("teachers", "staffNo", "001")},
+		{member, filterPath("assets", "usage", "hidden")}, {member, filterPath("teachers", "inactive", "true")},
 		{member, filterPath("competition-records", "projectIds", "2")}, {member, filterPath("system/audit")},
 		{teacher, filterPath("members", "goals", "就业")},
 	} {
@@ -190,6 +190,23 @@ func TestCombinedQueryAuthorization(t *testing.T) {
 			t.Fatalf("restricted query %s: %d %s", tc.path, result.Code, result.Body)
 		}
 	}
+}
+
+func TestCompetitionDefaultFocusOrder(t *testing.T) {
+	db, router := setup(t)
+	admin := signIn(t, router, "admin")
+	rows := []model.Competition{
+		{Name: "普通竞赛 A"}, {Name: "关注竞赛 A", Focus: true},
+		{Name: "普通竞赛 B"}, {Name: "关注竞赛 B", Focus: true},
+	}
+	saveQueryFixtures(t, db, &rows)
+	if err := db.Model(&rows[2]).UpdateColumn("focus", nil).Error; err != nil {
+		t.Fatal(err)
+	}
+	assertQueryPage(t, router, admin, filterPath("competitions", "pageSize", "2"), 4, rows[1].ID, rows[3].ID)
+	assertQueryPage(t, router, admin, filterPath("competitions", "pageSize", "2", "page", "2"), 4, rows[0].ID, rows[2].ID)
+	assertQueryPage(t, router, admin, filterPath("competitions", "focus", "false"), 2, rows[0].ID, rows[2].ID)
+	assertQueryPage(t, router, admin, filterPath("competitions", "sort", "id", "order", "desc"), 4, rows[3].ID, rows[2].ID, rows[1].ID, rows[0].ID)
 }
 
 func TestSystemCombinedQueriesAndIndexPlans(t *testing.T) {
