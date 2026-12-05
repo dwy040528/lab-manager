@@ -33,7 +33,7 @@ func (s *Server) register(c *gin.Context) {
 	if table == "" || req.Number == "" || req.Name == "" || req.Username == "" || len(req.Number) > 128 ||
 		len(req.Name) > 256 || len(req.Code) != 32 || len(req.Username) > 128 || req.Password != req.ConfirmPassword ||
 		!service.ValidPassword(req.Password) {
-		securityError(c, errors.New("请填写有效的身份信息和注册码。密码至少 10 个字符且最多 72 字节，两次输入须一致"))
+		securityError(c, errors.New("请填写有效的身份信息和注册码。密码至少 6 个字符且最多 72 字节，两次输入须一致"))
 		return
 	}
 	if err := s.reserveAttempt(c, "register", req.IdentityType+":"+req.Number, 20, 5); err != nil {

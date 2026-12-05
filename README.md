@@ -15,12 +15,18 @@
 }
 ```
 
-| JSON 字段 | 命令行参数 | 用途 |
+### 启动命令行参数
+
+| 参数 | 对应 JSON 字段 | 用途 |
 | --- | --- | --- |
-| `address` | `-address` | 监听地址及端口。示例仅监听本机。 |
-| `database` | `-database` | SQLite 文件路径。首次部署使用新的数据库路径。 |
-| `publicOrigin` | `-public-origin` | 浏览器访问的完整来源，例如 `https://lab.example.org`。可留空。 |
-| `trustedProxies` | `-trusted-proxies` | 可信代理的 IP 或 CIDR。JSON 使用数组，命令行使用逗号分隔。无需信任代理时留空。 |
+| `-config <路径>` | | 指定配置文件，默认为当前工作目录下的 `config.json`。 |
+| `-address <地址:端口>` | `address` | 指定监听地址，例如 `127.0.0.1:8080`。 |
+| `-database <路径>` | `database` | 指定 SQLite 文件。首次部署使用新的数据库路径。 |
+| `-public-origin <来源>` | `publicOrigin` | 指定浏览器访问的完整来源，例如 `https://lab.example.org`，可省略。 |
+| `-trusted-proxies <列表>` | `trustedProxies` | 指定可信代理的 IP 或 CIDR。JSON 使用数组，命令行使用逗号分隔，例如 `127.0.0.1,10.0.0.0/24`，可省略。 |
+| `-init-admin` | | 初始化负责人，从终端读取密码，完成后退出。仅首次初始化时使用。 |
+| `-admin-username <用户名>` | | 设置初始化时创建的负责人用户名，默认为 `admin`。 |
+| `-h` | | 显示参数帮助并退出。 |
 
 默认读取进程工作目录下的 `config.json`。使用 `-config <路径>` 可指定其他文件。相对数据库路径也以进程工作目录为准。仅提供部分服务参数时，服务使用配置文件中的参数。命令行同时提供非空的 `-address` 和 `-database` 时，会跳过配置文件，`-public-origin` 和 `-trusted-proxies` 可省略。
 
@@ -47,7 +53,7 @@ Linux 对应命令如下。
 
 在 Linux 上，将上述命令的 `.\lab-manager.exe` 换成 `./lab-manager`。
 
-初始化只需对新数据库运行一次。终端会提示输入密码，密码至少 10 个字符、最多 72 字节。初始化完成后，运行对应的日常启动命令。
+初始化只需对新数据库运行一次。终端会提示输入密码，密码至少 6 个字符、最多 72 字节。初始化完成后，运行对应的日常启动命令。
 
 ## 从源码运行
 
@@ -63,7 +69,7 @@ go run ./cmd/server -config config.json
 
 在 Linux 上，将第一行换成 `cp config.example.json config.json`。如果 64 位 Windows 上安装的是 32 位 Go，先在 PowerShell 中执行 `$env:GOARCH = 'amd64'`。
 
-初始化命令只需对新数据库运行一次。命令在终端读取密码，要求至少 10 个字符、最多 72 字节。之后每次启动只需运行最后一条命令。默认数据库位于进程工作目录的 `data/lab.db`。
+初始化命令只需对新数据库运行一次。命令在终端读取密码，要求至少 6 个字符、最多 72 字节。之后每次启动只需运行最后一条命令。默认数据库位于进程工作目录的 `data/lab.db`。
 
 ## 从源码编译并打包
 
