@@ -3,6 +3,8 @@ import { computed, onMounted, ref } from 'vue'
 import type { AxiosInstance } from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { DictionaryItem, DictionaryType } from '../dictionary'
+import QueryPanel from './QueryPanel.vue'
+import { queryFields, queryParams, type QueryValues } from '../query'
 
 const props = defineProps<{ api: AxiosInstance }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -10,6 +12,10 @@ const types = ref<DictionaryType[]>([])
 const code = ref('')
 const selected = computed(() => types.value.find(type => type.code === code.value))
 const items = ref<DictionaryItem[]>([])
+const fields = queryFields('dictionary')
+const filters = ref<QueryValues>({})
+const page = ref(1)
+const total = ref(0)
 const loading = ref(false)
 const busy = ref(false)
 const loadError = ref('')
@@ -44,13 +50,26 @@ async function loadTypes() {
 
 async function selectType(type: string) {
   const request = ++itemRequest
-  if (code.value !== type) items.value = []
+  if (code.value !== type) {
+    items.value = []
+    filters.value = {}
+    page.value = 1
+    total.value = 0
+  }
   code.value = type
   loading.value = true
   loadError.value = ''
   try {
-    const response = await props.api.get<DictionaryItem[]>(itemsURL(type))
-    if (request === itemRequest) items.value = response.data
+    const { data } = await props.api.get<{ items: DictionaryItem[]; total: number }>(itemsURL(type), {
+      params: queryParams({ ...filters.value, page: page.value }),
+    })
+    if (request !== itemRequest) return
+    items.value = data.items
+    total.value = data.total
+    if (page.value > Math.max(1, Math.ceil(total.value / 20))) {
+      page.value = Math.max(1, Math.ceil(total.value / 20))
+      await selectType(type)
+    }
   } catch (error) {
     if (request === itemRequest) loadError.value = errorMessage(error, '加载字典项失败')
   } finally {
@@ -58,12 +77,33 @@ async function selectType(type: string) {
   }
 }
 
-function openEditor(item?: DictionaryItem) {
+function search(values: QueryValues) {
+  filters.value = values
+  page.value = 1
+  return selectType(code.value)
+}
+async function openEditor(item?: DictionaryItem) {
   editing.value = item
-  const last = items.value.at(-1)
+  let order = 0
+  if (!item) {
+    const type = code.value
+    busy.value = true
+    try {
+      const { data } = await props.api.get<{ items: DictionaryItem[] }>(itemsURL(type), {
+        params: queryParams({ page: 1, pageSize: 1, sort: 'order', order: 'desc' }),
+      })
+      const last = data.items[0]
+      if (last) order = Math.min(last.order + 1, 1000)
+    } catch (error) {
+      ElMessage.error(errorMessage(error, '加载排序权重失败'))
+      return
+    } finally {
+      busy.value = false
+    }
+  }
   draft.value = item
     ? { label: item.label, value: item.value, order: item.order, note: item.note }
-    : { label: '', value: '', order: last ? Math.min(last.order + 1, 1000) : 0, note: '' }
+    : { label: '', value: '', order, note: '' }
   editorOpen.value = true
 }
 
@@ -146,11 +186,12 @@ onMounted(loadTypes)
         <el-tag v-if="selected.system" type="info" effect="plain">系统内置</el-tag>
         <el-button v-else type="primary" :disabled="loading || busy || !!loadError" @click="openEditor()">新增字典项</el-button>
       </div>
+      <QueryPanel v-if="selected" :key="selected.code" :api="api" :fields="fields" :loading="loading" @submit="search" />
       <div v-if="loadError" class="dictionary-error">
         <el-alert :title="loadError" type="error" :closable="false" show-icon />
         <el-button :disabled="busy" @click="selected ? selectType(code) : loadTypes()">重试</el-button>
       </div>
-      <el-table v-else-if="selected" :data="items" row-key="id" empty-text="暂无字典项">
+      <el-table v-else-if="selected" :data="items" row-key="id" empty-text="没有符合条件的字典项">
         <el-table-column prop="label" label="显示名称" min-width="110" show-overflow-tooltip />
         <el-table-column prop="value" label="字典值" min-width="110" show-overflow-tooltip />
         <el-table-column prop="order" label="排序权重" width="92" align="right" />
@@ -177,6 +218,8 @@ onMounted(loadTypes)
           </template>
         </el-table-column>
       </el-table>
+      <el-pagination v-if="selected && !loadError" :current-page="page" :total="total" :page-size="20"
+        layout="total, prev, pager, next" @update:current-page="(value: number) => { page = value; selectType(code) }" />
     </section>
 
     <el-dialog v-model="editorOpen" :title="editing ? '编辑字典项' : '新增字典项'" append-to-body

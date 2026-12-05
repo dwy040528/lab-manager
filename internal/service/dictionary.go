@@ -190,7 +190,7 @@ func dictionaryReferences(definition dictionaryDefinition) string {
 	return fmt.Sprintf(" FROM %s AS business, json_each(CASE WHEN json_valid(business.%s) THEN business.%s ELSE '[]' END) AS choice WHERE choice.type = 'text'", definition.table, definition.column, definition.column)
 }
 
-func DictionaryReferenceCounts(db *gorm.DB, code string) (map[string]int64, error) {
+func DictionaryReferenceCounts(db *gorm.DB, code string, values ...string) (map[string]int64, error) {
 	counts := map[string]int64{}
 	definition := dictionaryDefinitionFor(code)
 	if definition.table == "" {
@@ -200,7 +200,13 @@ func DictionaryReferenceCounts(db *gorm.DB, code string) (map[string]int64, erro
 		Value string
 		Count int64
 	}
-	err := db.Raw("SELECT choice.value AS value, COUNT(DISTINCT business.id) AS count" + dictionaryReferences(definition) + " GROUP BY choice.value").Scan(&rows).Error
+	query := "SELECT choice.value AS value, COUNT(DISTINCT business.id) AS count" + dictionaryReferences(definition)
+	var args []any
+	if len(values) > 0 {
+		query += " AND choice.value IN ?"
+		args = append(args, values)
+	}
+	err := db.Raw(query+" GROUP BY choice.value", args...).Scan(&rows).Error
 	for _, row := range rows {
 		counts[row.Value] = row.Count
 	}

@@ -5,25 +5,35 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"lab-manager/internal/model"
-	"strconv"
+	"lab-manager/internal/service"
 	"strings"
 )
 
 func (s *Server) listAudit(c *gin.Context) {
-	page, _ := strconv.Atoi(c.Query("page"))
-	page = min(1000000, max(1, page))
-	var entries []model.Audit
+	var request service.AuditQuery
+	if err := bindListQuery(c, &request); err != nil {
+		securityError(c, err)
+		return
+	}
+	q, err := request.Filter(s.Service.DB)
+	if err == nil {
+		q, err = request.SortBy(q, map[string]string{"id": "audits.id", "createdAt": "audits.created_at", "actor": "audits.actor"}, "audits.id", "audits.id DESC")
+	}
+	if err != nil {
+		securityError(c, err)
+		return
+	}
+	entries := []model.Audit{}
 	var total int64
-	db := s.Service.DB.Model(&model.Audit{})
-	if err := db.Count(&total).Error; err != nil {
+	if err := q.Count(&total).Error; err != nil {
 		c.Status(500)
 		return
 	}
-	if err := db.Order("id DESC").Limit(20).Offset((page - 1) * 20).Find(&entries).Error; err != nil {
+	if err := request.Slice(q).Find(&entries).Error; err != nil {
 		c.Status(500)
 		return
 	}
-	c.JSON(200, gin.H{"items": entries, "total": total})
+	listResponse(c, entries, total, request.PageQuery)
 }
 
 const defaultTitle = "实验室综合管理系统"

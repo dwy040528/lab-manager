@@ -67,15 +67,36 @@ func (s *Server) dictionaryItems(c *gin.Context) {
 	}
 	items := []managedItem{}
 	code := c.Param("key")
+	var request service.DictionaryItemQuery
+	if err := bindListQuery(c, &request); err != nil {
+		securityError(c, err)
+		return
+	}
+	var total int64
 	err := s.Service.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Take(&model.DictionaryType{}, "code = ?", code).Error; err != nil {
 			return err
 		}
-		records, err := service.DictionaryItems(tx, code)
+		records := []model.DictionaryItem{}
+		q := request.Filter(tx.Model(&model.DictionaryItem{}).Where("dictionary_items.type_code = ?", code))
+		q, err := request.SortBy(q, map[string]string{"order": "sort_order", "id": "id", "label": "label"}, "id", "sort_order ASC", "id ASC")
 		if err != nil {
 			return err
 		}
-		counts, err := service.DictionaryReferenceCounts(tx, code)
+		if err := q.Count(&total).Error; err != nil {
+			return err
+		}
+		if err := request.Slice(q).Find(&records).Error; err != nil {
+			return err
+		}
+		if len(records) == 0 {
+			return nil
+		}
+		values := make([]string, len(records))
+		for i, record := range records {
+			values[i] = record.Value
+		}
+		counts, err := service.DictionaryReferenceCounts(tx, code, values...)
 		if err != nil {
 			return err
 		}
@@ -88,7 +109,7 @@ func (s *Server) dictionaryItems(c *gin.Context) {
 		securityError(c, err)
 		return
 	}
-	c.JSON(200, items)
+	listResponse(c, items, total, request.PageQuery)
 }
 
 type dictionaryItemInput struct {

@@ -3,8 +3,6 @@ package handler
 import (
 	"encoding/json"
 	"errors"
-	"strconv"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -81,42 +79,32 @@ func accountQuery(tx *gorm.DB) *gorm.DB {
 }
 
 func (s *Server) listAccounts(c *gin.Context) {
-	page, _ := strconv.Atoi(c.Query("page"))
-	page = min(100000, max(1, page))
-	q := accountQuery(s.Service.DB)
-	for key, column := range map[string]string{"username": "admins.username", "name": "COALESCE(m.name, t.name, '')"} {
-		if v := strings.TrimSpace(c.Query(key)); v != "" {
-			q = q.Where(column+" LIKE ?", "%"+v+"%")
-		}
+	var request service.AccountQuery
+	if err := bindListQuery(c, &request); err != nil {
+		securityError(c, err)
+		return
 	}
-	for key, column := range map[string]string{"identityType": "admins.identity_type", "role": "admins.role"} {
-		if v := c.Query(key); v != "" {
-			q = q.Where(column+" = ?", v)
-		}
+	q, err := request.Filter(accountQuery(s.Service.DB))
+	if err == nil {
+		q, err = request.SortBy(q, map[string]string{"id": "admins.id", "username": "admins.username", "createdAt": "admins.created_at", "lastLoginAt": "admins.last_login_at"}, "admins.id", "admins.id ASC")
 	}
-	if status := c.Query("status"); status != "" {
-		if status != "ACTIVE" && status != "DISABLED" {
-			securityError(c, errFormat)
-			return
-		}
-		q = q.Where("admins.enabled = ?", status == "ACTIVE")
-	}
-	if c.Query("eligible") == "true" {
-		q = q.Where("admins.role IN ? AND admins.enabled = 1 AND admins.must_change_password = 0 AND m.inactive = 0", []string{model.MemberRole, model.Agent})
+	if err != nil {
+		securityError(c, err)
+		return
 	}
 	var total int64
-	var rows = []accountRow{}
+	rows := []accountRow{}
 	if err := q.Count(&total).Error; err != nil {
 		c.Status(500)
 		return
 	}
-	if err := q.Select(`admins.*, COALESCE(m.name,t.name,'') real_name, COALESCE(m.student_no,t.staff_no,'') identity_number,
+	if err := request.Slice(q).Select(`admins.*, COALESCE(m.name,t.name,'') real_name, COALESCE(m.student_no,t.staff_no,'') identity_number,
 		 COALESCE(m.inactive,t.inactive,0) identity_inactive, CASE WHEN admins.enabled = 1 THEN 'ACTIVE' ELSE 'DISABLED' END status`).
-		Order("admins.id").Limit(20).Offset((page - 1) * 20).Scan(&rows).Error; err != nil {
+		Scan(&rows).Error; err != nil {
 		c.Status(500)
 		return
 	}
-	c.JSON(200, gin.H{"items": rows, "total": total})
+	listResponse(c, rows, total, request.PageQuery)
 }
 
 func (s *Server) manageAccount(c *gin.Context) {

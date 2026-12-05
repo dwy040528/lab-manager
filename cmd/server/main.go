@@ -59,6 +59,9 @@ func main() {
 	if err = service.MigrateDictionaries(db); err != nil {
 		log.Fatal(fmt.Errorf("迁移数据字典失败: %w", err))
 	}
+	if err = service.MigrateQueryIndexes(db); err != nil {
+		log.Fatal(fmt.Errorf("迁移查询索引失败: %w", err))
+	}
 	if initAdmin {
 		if err = initializeTerminalAdmin(db, adminUsername); err != nil {
 			log.Fatal(err)

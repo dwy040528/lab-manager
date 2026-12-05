@@ -2,7 +2,6 @@ package handler
 
 import (
 	"errors"
-	"strconv"
 	"strings"
 	"time"
 
@@ -106,39 +105,31 @@ type registrationPerson struct {
 }
 
 func (s *Server) listRegistrationPeople(c *gin.Context) {
-	kind := c.Query("identityType")
-	table, number := service.IdentityTable(kind)
-	if table == "" {
-		securityError(c, errFormat)
+	var request service.RegistrationQuery
+	if err := bindListQuery(c, &request); err != nil {
+		securityError(c, err)
 		return
 	}
-	if actor(c).Role == model.Agent && kind != model.MemberRole {
-		securityError(c, service.ErrForbidden)
+	query, number, err := request.Filter(s.Service.DB, actor(c))
+	if err == nil {
+		query, err = request.SortBy(query, map[string]string{"id": "p.id", "name": "p.name", "expiresAt": "r.expires_at"}, "p.id", "p.id DESC")
+	}
+	if err != nil {
+		securityError(c, err)
 		return
 	}
-	page, _ := strconv.Atoi(c.Query("page"))
-	page = min(100000, max(1, page))
-	query := s.Service.DB.Table(table+" p").
-		Joins("LEFT JOIN admins a ON a.identity_type = ? AND a.identity_id = p.id", kind).
-		Joins("LEFT JOIN registration_codes r ON r.identity_type = ? AND r.identity_id = p.id AND r.used_at IS NULL AND r.revoked_at IS NULL AND julianday(r.expires_at) > julianday(?)", kind, time.Now().UTC())
-	if actor(c).Role == model.Agent || c.Query("eligible") == "true" {
-		query = query.Where("a.id IS NULL AND p.inactive = 0 AND p." + number + " <> ''")
-	}
-	if term := strings.TrimSpace(c.Query("q")); term != "" {
-		query = query.Where("(p.name LIKE ? OR p."+number+" LIKE ?)", "%"+term+"%", "%"+term+"%")
-	}
-	var rows = []registrationPerson{}
+	rows := []registrationPerson{}
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		c.Status(500)
 		return
 	}
-	if err := query.Select("p.id, p.name, COALESCE(p." + number + ", '') number, p.inactive, r.id code_id, r.expires_at, a.id account_id").
-		Order("p.id DESC").Limit(20).Offset((page - 1) * 20).Scan(&rows).Error; err != nil {
+	if err := request.Slice(query).Select("p.id, p.name, COALESCE(p." + number + ", '') number, p.inactive, r.id code_id, r.expires_at, a.id account_id").
+		Scan(&rows).Error; err != nil {
 		c.Status(500)
 		return
 	}
-	c.JSON(200, gin.H{"items": rows, "total": total})
+	listResponse(c, rows, total, request.PageQuery)
 }
 
 func (s *Server) registrationCode(c *gin.Context) {

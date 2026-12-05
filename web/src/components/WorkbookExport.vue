@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import axios, { type AxiosInstance } from 'axios'
 import { ElMessage } from 'element-plus'
+import { queryParams } from '../query'
 import { downloadWorkbook, type WorkbookExportTarget } from '../workbook'
 
 type MemberField = { key: string; label: string; default: boolean }
@@ -45,7 +46,7 @@ async function exportRows() {
     const selection = scope.value === 'selected' ? { [byMember ? 'memberIds' : 'ids']: ids } : {}
     const options = memberExport.value ? { fields: fields.value, projects: projects.value, competitionRecords: competitionRecords.value } : {}
     const response = await props.api.post<Blob>('/' + kind + '/export', { ...selection, ...options }, {
-      params: scope.value === 'matched' ? filters : undefined,
+      params: scope.value === 'matched' && filters ? queryParams(filters) : undefined,
       responseType: 'blob',
     })
     downloadWorkbook(response.data, kind + '.xlsx')

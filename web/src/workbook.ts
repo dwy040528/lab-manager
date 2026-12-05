@@ -1,9 +1,11 @@
+import type { QueryValues } from './query'
+
 export type WorkbookExportTarget = {
   kind: string
   title: string
   ids: number[]
   byMember: boolean
-  filters?: { q: string; field: string; labTeacher: string }
+  filters?: QueryValues
 }
 
 export function downloadWorkbook(blob: Blob, filename: string) {

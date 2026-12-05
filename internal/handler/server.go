@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"fmt"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"io/fs"
@@ -129,19 +128,11 @@ var filterExpressions = map[string]map[string]string{
 	"development-plans":   {"memberId": "EXISTS (SELECT 1 FROM members m WHERE m.id=development_plans.member_id AND (m.name LIKE ? OR m.student_no LIKE ? OR m.major LIKE ?))", "projects": "EXISTS (SELECT 1 FROM projects p JOIN development_plan_projects dp ON dp.project_id=p.id WHERE dp.development_plan_id=development_plans.id AND p.name LIKE ?)", "competitions": "EXISTS (SELECT 1 FROM competitions c JOIN development_plan_competitions dc ON dc.competition_id=c.id WHERE dc.development_plan_id=development_plans.id AND (c.name LIKE ? OR c.track LIKE ?))"},
 }
 
-func (s *Server) query(c *gin.Context, kind string) *gorm.DB {
-	a := actor(c)
-	q := service.Scope(s.Service.DB.Model(service.NewEntity(kind)), a, kind)
-	if kind == "teachers" {
-		q = q.Order("COALESCE(lab_teacher, 0) DESC").Order("id DESC")
-		switch c.Query("labTeacher") {
-		case "true":
-			q = q.Where("lab_teacher = ?", true)
-		case "false":
-			q = q.Where("lab_teacher = ?", false)
-		}
+func (s *Server) legacySearch(q *gorm.DB, kind string, a model.Account, key, field string) *gorm.DB {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return q
 	}
-	key := strings.TrimSpace(c.Query("q"))
 	cols, relations, filters := searchColumns[kind], relatedSearch[kind], filterExpressions[kind]
 	memberDirectory := a.Role == model.MemberRole && kind == "members"
 	if memberDirectory {
@@ -165,7 +156,15 @@ func (s *Server) query(c *gin.Context, kind string) *gorm.DB {
 			cols, relations, filters = nil, nil, nil
 		}
 	}
-	if field := c.Query("field"); field != "" && key != "" {
+	if a.Role == model.TeacherRole && kind == "competition-records" {
+		// A historical keyword request may search only projects visible to the caller.
+		relations = relations[:len(relations)-1]
+		if field == "projectId" {
+			projects := service.Scope(s.Service.DB.Model(&model.Project{}).Select("projects.id"), a, "projects")
+			return q.Where("(competition_records.project_id IN (?) OR custom_project LIKE ?)", projects.Where("projects.name LIKE ?", "%"+key+"%"), "%"+key+"%")
+		}
+	}
+	if field != "" {
 		if expr, ok := filters[field]; ok {
 			if memberDirectory {
 				switch field {
@@ -215,37 +214,22 @@ func (s *Server) query(c *gin.Context, kind string) *gorm.DB {
 }
 
 func (s *Server) list(c *gin.Context, kind string) {
-	q := s.query(c, kind)
+	q, page, err := s.query(c, kind)
+	if err != nil {
+		securityError(c, err)
+		return
+	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		c.JSON(500, gin.H{"error": "查询失败"})
 		return
 	}
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	size, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
-	if page < 1 {
-		page = 1
-	}
-	if size < 1 || size > 100 {
-		size = 20
-	}
 	dest := service.NewSlice(kind)
-	if kind == "projects" && (actor(c).Role == model.Admin || actor(c).Role == model.Agent) {
-		if member, err := strconv.ParseUint(c.Query("memberFirst"), 10, 32); err == nil && member > 0 {
-			q = q.Order(fmt.Sprintf("CASE WHEN leader_id = %d OR id IN (SELECT project_id FROM project_members WHERE member_id = %d) THEN 0 ELSE 1 END", member, member))
-		}
-	}
-	if kind == "members" {
-		q = q.Order("CASE role WHEN '负责人' THEN 0 WHEN '助理' THEN 1 WHEN '正式' THEN 2 WHEN '待考核' THEN 3 WHEN '自定义' THEN 4 ELSE 5 END").Order("student_no ASC")
-	}
-	if kind != "teachers" {
-		q = q.Order("id DESC")
-	}
-	if err := service.PreloadVisible(q, actor(c), kind).Offset((page - 1) * size).Limit(size).Find(dest).Error; err != nil {
+	if err := page.Slice(service.PreloadVisible(q, actor(c), kind)).Find(dest).Error; err != nil {
 		c.JSON(500, gin.H{"error": "查询失败"})
 		return
 	}
-	c.JSON(200, gin.H{"items": visibleList(actor(c), dest), "total": total, "page": page, "pageSize": size})
+	listResponse(c, visibleList(actor(c), dest), total, page)
 }
 func idParam(c *gin.Context) uint { n, _ := strconv.ParseUint(c.Param("id"), 10, 32); return uint(n) }
 

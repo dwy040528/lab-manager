@@ -3,11 +3,13 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type TableInstance } from 'element-plus'
 import axios from 'axios'
 import { useRoute, useRouter } from 'vue-router'
-import { modules, filterKeys, type Field } from './modules'
+import { modules, type Field } from './modules'
 import type { DictionaryOption } from './dictionary'
 import Dashboard from './components/Dashboard.vue'
 import SystemManagement from './components/SystemManagement.vue'
 import WorkbookExport from './components/WorkbookExport.vue'
+import QueryPanel from './components/QueryPanel.vue'
+import { queryFields, queryParams, type QueryValues } from './query'
 import { downloadWorkbook, type WorkbookExportTarget } from './workbook'
 import RegistrationCodes from './components/RegistrationCodes.vue'
 const api=axios.create({baseURL:'/api'})
@@ -15,7 +17,7 @@ const route=useRoute(), router=useRouter()
 const active=ref('dashboard'), logged=ref(false), loginOpen=ref(false), dialog=ref(false), detailOpen=ref(false), busy=ref(false), listLoading=ref(false)
 let loadSequence=0, detailSequence=0, sessionSequence=0
 const sessionReady=ref(false)
-const credentials=ref({username:'',password:''}), rows=ref<any[]>([]), total=ref(0), page=ref(1), q=ref(''), filter=ref(''), form=ref<any>({}), selected=ref<any>({}), stats=ref<any>({})
+const credentials=ref({username:'',password:''}), rows=ref<any[]>([]), total=ref(0), page=ref(1), form=ref<any>({}), selected=ref<any>({}), stats=ref<any>({})
 const options=ref<Record<string,any[]>>({members:[],projects:[],competitions:[]})
 const importOpen=ref(false), importFile=ref<File|null>(null), importMode=ref('create'), importResult=ref<any>(null)
 const related=ref<Record<string,any[]>>({})
@@ -24,12 +26,13 @@ const importKind=ref('')
 const exportTarget = ref<WorkbookExportTarget>()
 const exportSelection = ref<number[]>([])
 const exportTable = ref<TableInstance>()
-const teacherCategory=ref('')
+const appliedQuery = ref<QueryValues>({})
+const activeQueryFields = computed(() => queryFields(active.value, role.value))
 const formModule=computed(()=>modules.find(m=>m.key===formKind.value))
-const navModules=computed(()=>modules.filter(m=>m.key!=='development-plans'&&can(m.key,'read')))
+const navModules=computed(()=>modules.filter(m=>can(m.key,'read')))
 function objectName(title=''){return title.replace(/(管理|库)$/,'')}
 const current=computed(()=>modules.find(m=>m.key===active.value))
-async function load(){const sequence=++loadSequence,kind=active.value;if(kind==='teachers'&&!logged.value){if(sessionReady.value)active.value='dashboard';return};if(kind==='dashboard'){try{const data=(await api.get('/dashboard')).data;if(sequence===loadSequence&&logged.value)stats.value=data}catch{if(sequence===loadSequence)ElMessage.error('加载数据失败')}return};listLoading.value=true;try{const r=await api.get('/'+kind,{params:{page:page.value,q:searchValue(kind,filter.value,q.value),field:filter.value,labTeacher:kind==='teachers'?teacherCategory.value:undefined}});if(sequence!==loadSequence||kind!==active.value)return;rows.value=r.data.items||[];total.value=r.data.total}catch{if(sequence===loadSequence)ElMessage.error('加载数据失败')}finally{if(sequence===loadSequence)listLoading.value=false}}
+async function load(){const sequence=++loadSequence,kind=active.value;if(kind==='teachers'&&!logged.value){if(sessionReady.value)active.value='dashboard';return};if(kind==='dashboard'){try{const data=(await api.get('/dashboard')).data;if(sequence===loadSequence&&logged.value)stats.value=data}catch{if(sequence===loadSequence)ElMessage.error('加载数据失败')}return};listLoading.value=true;try{const r=await api.get('/'+kind,{params:queryParams({...appliedQuery.value,page:page.value})});if(sequence!==loadSequence||kind!==active.value)return;rows.value=r.data.items||[];total.value=r.data.total}catch(e:any){if(sequence===loadSequence)ElMessage.error(e.response?.data?.error||'加载数据失败')}finally{if(sequence===loadSequence)listLoading.value=false}}
 async function loadOptions(source:string,keyword=''){const sequence=loadSequence;try{const r=await api.get('/'+source,{params:{q:keyword,pageSize:20,memberFirst:formKind.value==='development-plans'&&source==='projects'?form.value.memberId:undefined}});if(sequence!==loadSequence||!logged.value)return;const selectedIds=new Set<number>();for(const f of formModule.value?.fields||[]){if(f.source!==source)continue;const v=form.value[f.key];for(const id of Array.isArray(v)?v:[v])if(id)selectedIds.add(id)};const retained=options.value[source]!.filter(x=>selectedIds.has(x.id));const fetched=r.data.items as any[]
 const items=[...fetched,...retained.filter(x=>!fetched.some(y=>y.id===x.id))]
 options.value[source]=source==='teachers'?items.sort((a,b)=>Number(Boolean(b.labTeacher))-Number(Boolean(a.labTeacher))||b.id-a.id):items}catch{ElMessage.error('加载选项失败')}}
@@ -72,7 +75,7 @@ async function openRelated(key:string,row:any){
  active.value=kind
  await showDetail(key==='plans'?row.member:row,key==='plans')
 }
-async function save(){const data:any={...form.value};for(const f of formModule.value!.fields){if(f.kind==='text-list')data[f.key]=data[f.key].split(/[,，、;；\n]/).map((v:string)=>v.trim()).filter(Boolean);if(f.required&&visible(f)&&(data[f.key]===''||data[f.key]==null||(Array.isArray(data[f.key])&&!data[f.key].length))){ElMessage.warning(`请填写${f.label}`);return};if(f.kind==='relation')data[f.key]=data[f.key].map((id:number)=>({id}));if(f.kind==='ref'&&(!data[f.key]||data[f.key]==='outside-library'))data[f.key]=null};busy.value=true;try{if(data.id)await api.put(`/${formKind.value}/${data.id}`,data);else await api.post('/'+formKind.value,data);dialog.value=false;ElMessage.success('保存成功');if(formKind.value==='development-plans')await showDetail(selected.value);else await load()}catch(e:any){ElMessage.error(e.response?.data?.error||'保存失败')}finally{busy.value=false}}
+async function save(){const data:any={...form.value};for(const f of formModule.value!.fields){if(f.kind==='text-list')data[f.key]=data[f.key].split(/[,，、;；\n]/).map((v:string)=>v.trim()).filter(Boolean);if(f.required&&visible(f)&&(data[f.key]===''||data[f.key]==null||(Array.isArray(data[f.key])&&!data[f.key].length))){ElMessage.warning(`请填写${f.label}`);return};if(f.kind==='relation')data[f.key]=data[f.key].map((id:number)=>({id}));if(f.kind==='ref'&&(!data[f.key]||data[f.key]==='outside-library'))data[f.key]=null};busy.value=true;try{if(data.id)await api.put(`/${formKind.value}/${data.id}`,data);else await api.post('/'+formKind.value,data);dialog.value=false;ElMessage.success('保存成功');if(formKind.value==='development-plans'&&active.value==='members'&&detailOpen.value)await showDetail(selected.value);else await load()}catch(e:any){ElMessage.error(e.response?.data?.error||'保存失败')}finally{busy.value=false}}
 async function remove(row:any){try{await ElMessageBox.confirm('确定删除这条记录吗？','确认删除',{type:'warning'});await api.delete(`/${active.value}/${row.id}`);ElMessage.success('删除成功');await load()}catch(e:any){if(e!=='cancel'&&e!=='close')ElMessage.error(e.response?.data?.error||'删除失败')}}
 const role=ref(''), identityId=ref<number|null>(null)
 const canManageSystem=computed(()=>role.value==='ADMIN')
@@ -111,9 +114,10 @@ function dictionaryOptions(kind: string, field: string, selected?: string | stri
     .map(option => ({ ...option, label: option.enabled ? option.label : option.label + '（已停用）' }))
 }
 function dictionaryLabel(kind:string,key:string,value:string){return dictionaries.value[kind+'.'+key]?.find(option=>option.value===value)?.label||value}
-function searchValue(kind:string,key:string,value:string){
-  if ((kind === 'members' && key === 'goals') || (kind === 'projects' && key === 'natures')) return value
-  return dictionaries.value[kind+'.'+key]?.find(option=>option.label===value.trim())?.value||value
+function submitQuery(values: QueryValues) {
+  appliedQuery.value = values
+  if (page.value === 1) void load()
+  else page.value = 1
 }
 
 function setSession(data:{authenticated?:boolean;role?:string;csrfToken?:string;capabilities?:Record<string,Record<string,boolean>>;mustChangePassword?:boolean;username?:string;realName?:string;identityId?:number|null}={}){
@@ -127,7 +131,7 @@ function setSession(data:{authenticated?:boolean;role?:string;csrfToken?:string;
   mustChangePassword.value=!!data.mustChangePassword
   if(mustChangePassword.value) passwordOpen.value=true
   if(!logged.value){
-    systemOpen.value=false;codesOpen.value=false;profileOpen.value=false;exportTarget.value=undefined;exportSelection.value=[]
+    systemOpen.value=false;codesOpen.value=false;profileOpen.value=false;exportTarget.value=undefined;exportSelection.value=[];appliedQuery.value={}
     passwordOpen.value=false;dialog.value=false;importOpen.value=false;detailOpen.value=false
     rows.value=[];total.value=0;stats.value={};selected.value={};related.value={}
     options.value={};profile.value={};form.value={};dictionaries.value={};importResult.value=null;importFile.value=null
@@ -198,12 +202,21 @@ function openExport(kind = active.value) {
     title: kind === 'members' ? '导出成员名单' : kind === 'assets' ? '导出资产名单' : '导出' + (modules.find(module => module.key === kind)?.title || ''),
     ids: sameModule || byMember ? [...exportSelection.value] : [],
     byMember,
-    filters: sameModule ? { q: searchValue(kind, filter.value, q.value), field: filter.value, labTeacher: teacherCategory.value } : undefined,
+    filters: sameModule ? { ...appliedQuery.value } : undefined,
   }
 }
 async function runImport(preview:boolean){if(!importFile.value){ElMessage.warning('请选择 Excel 文件');return};const data=new FormData();data.append('file',importFile.value);data.append('mode',importMode.value);busy.value=true;try{const r=await api.post(`/${importKind.value}/import${preview?'/preview':''}`,data);importResult.value=r.data;if(!preview&&r.data.imported){ElMessage.success(`成功导入 ${r.data.valid} 条记录`);importOpen.value=false;if(importKind.value==='development-plans'&&detailOpen.value)await showDetail(selected.value);else await load()}}catch(e:any){ElMessage.error(e.response?.data?.error||'导入失败')}finally{busy.value=false}}
-watch(active,()=>{exportSelection.value=[];teacherCategory.value='';page.value=1;q.value='';filter.value='';rows.value=[];total.value=0;listLoading.value=active.value!=='dashboard';if(logged.value)load()});watch(page,load)
-watch(()=>route.fullPath,()=>{if(route.meta.public&&logged.value)setSession();loginOpen.value=route.path==='/login';registerOpen.value=route.path==='/register';if(route.path==='/forbidden'||route.path==='/login'||route.path==='/register')return;const name=typeof route.params.module==='string'?route.params.module:'dashboard';active.value=name==='development-plans'?'members':modules.some(m=>m.key===name)?name:'dashboard'},{immediate:true})
+watch(active, () => {
+  exportSelection.value = []
+  appliedQuery.value = {}
+  rows.value = []
+  total.value = 0
+  listLoading.value = active.value !== 'dashboard'
+  if (page.value !== 1) page.value = 1
+  else if (logged.value) void load()
+})
+watch(page, () => { if (logged.value) void load() })
+watch(()=>route.fullPath,()=>{if(route.meta.public&&logged.value)setSession();loginOpen.value=route.path==='/login';registerOpen.value=route.path==='/register';if(route.path==='/forbidden'||route.path==='/login'||route.path==='/register')return;const name=typeof route.params.module==='string'?route.params.module:'dashboard';active.value=modules.some(m=>m.key===name)?name:'dashboard'},{immediate:true})
 watch(active,value=>{if(logged.value&&route.path!=='/forbidden'&&(route.params.module||'dashboard')!==value)router.push(value==='dashboard'?'/':`/${value}`)})
 function changeCompetitionField(key:string,value:string|string[]){if(formKind.value!=='competitions')return;if(key==='majorMode'){if(value==='待核实')form.value.grades=['待核实'];else form.value.grades=(form.value.grades||[]).filter((v:string)=>v!=='待核实')}else if(key==='grades'){const grades=value as string[];if(grades.includes('待核实')){if(grades.length>1&&form.value.majorMode==='待核实'){form.value.grades=grades.filter(v=>v!=='待核实');form.value.majorMode=''}else{form.value.grades=['待核实'];form.value.majorMode='待核实'}}else if(form.value.majorMode==='待核实'){form.value.majorMode=''}}}
 watch(()=>form.value.projectMode,(mode)=>{if(!dialog.value)return;if(mode!=='已有项目')form.value.projectId=null;if(mode!=='自定义项目')form.value.customProject=''})
@@ -216,7 +229,9 @@ onMounted(async()=>{if(!route.meta.public){try{setSession((await api.get('/auth/
 <div v-if="logged && !route.meta.public" class="shell"><aside><div class="brand"><span>实</span><div>实验室管理<small>LAB MANAGEMENT</small></div></div><div class="nav-label">工作空间</div><button :class="{active:active==='dashboard'}" @click="active='dashboard'">▦ <span>首页概览</span></button><button v-for="m in navModules" :key="m.key" :class="{active:active===m.key}" @click="active=m.key">{{m.icon}} <span>{{m.title}}</span></button><div class="side-note">LAB WORKSPACE<br><span>实验室内部管理系统</span></div></aside>
 <main><header><div><strong>{{systemTitle}}</strong><span class="header-sub"> / {{current?.title||'首页概览'}}</span></div><div><span>{{username}} {{realName}}</span> <el-tag v-if="logged" type="success" effect="plain">{{({ADMIN:"负责人",AGENT:"代理",TEACHER:"教师",MEMBER:"普通成员"} as Record<string,string>)[role] || role}}</el-tag><span v-else class="visitor">访客阅览</span><el-button v-if="role==='AGENT'" text @click="codesOpen=true">注册码</el-button><el-button text @click="openProfile">个人中心</el-button><el-button v-if="canManageSystem" text @click="systemOpen=true">系统管理</el-button><el-button v-if="logged && role !== &quot;&quot;" text @click="passwordOpen=true">修改密码</el-button><el-button text @click="logged?logout():loginOpen=true">{{logged?'退出登录':'管理员登录'}}</el-button></div></header>
 <div class="content"><template v-if="route.path==='/forbidden'"><el-result icon="warning" title="无权访问"><template #extra><el-button @click="router.push('/')">返回首页</el-button></template></el-result></template><template v-else-if="active==='dashboard'"><Dashboard :stats="stats" @navigate="active=$event"/></template>
-<template v-else><div class="heading"><div><div class="eyebrow">WORKSPACE / {{current?.key.toUpperCase()}}</div><h1>{{current?.title}}</h1><p>{{current?.description}}</p></div><div v-if="can(active,'import') || can(active,'export') || can(active,'manage')" class="module-actions"><el-button v-if="can(active,'import')" @click="downloadTemplate()">下载模板</el-button><el-button v-if="can(active,'export')" @click="openExport()">{{active==='members'?'导出成员名单':active==='assets'?'导出资产名单':'导出'}}</el-button><el-button v-if="active==='members'&&can('development-plans','export')" @click="openExport('development-plans')">导出发展方向</el-button><el-button v-if="can(active,'import')" @click="openImport()">导入</el-button><el-button v-if="can(active,'manage')" type="primary" @click="edit()">＋ 新增{{objectName(current?.title)}}</el-button></div></div><section class="panel"><div class="toolbar"><el-select v-if="active==='teachers'" v-model="teacherCategory" placeholder="全部指导老师" clearable style="width:175px" @change="page=1;load()"><el-option label="实验室指导老师" value="true"/><el-option label="非实验室指导老师" value="false"/></el-select><el-select v-else v-model="filter" placeholder="全部字段" clearable style="width:150px"><el-option v-for="f in current?.fields.filter(x=>filterKeys[active]?.includes(x.key))" :key="f.key" :label="f.label" :value="f.key"/></el-select><el-input v-model="q" placeholder="输入关键词搜索" clearable @keyup.enter="page=1;load()" @clear="page=1;load()" style="width:260px"/><el-button @click="page=1;load()">搜索</el-button><span class="spacer"/><template v-if="can(active,'export')&&exportSelection.length"><span class="count">已勾选 {{exportSelection.length}} 条</span><el-button link @click="exportTable?.clearSelection()">清空勾选</el-button></template><span class="count">共 {{total}} 条记录</span></div><el-table :key="active" ref="exportTable" v-loading="listLoading" :data="rows" row-key="id" stripe empty-text="暂无数据" @selection-change="selectExportRows"><el-table-column v-if="can(active,'export')" type="selection" :reserve-selection="true" width="50"/><el-table-column v-for="f in current?.fields.filter(x=>x.list)" :key="f.key" :label="f.label" min-width="140" show-overflow-tooltip><template #default="scope"><el-tag v-if="f.key==='focus' && scope.row.focus" type="warning" effect="light">重点关注</el-tag><el-tag v-else-if="f.key==='competitionId'&&!scope.row.competitionId&&scope.row.customCompetition" type="info">{{scope.row.customCompetition}}</el-tag><el-tag v-else-if="f.key==='role'&&scope.row.role" :type="roleTags[scope.row.role]">{{display(scope.row,f)}}</el-tag><template v-else>{{display(scope.row,f)}}</template></template></el-table-column><el-table-column label="操作" width="160" fixed="right"><template #default="scope"><el-button link type="primary" @click="showDetail(scope.row)">详情</el-button><template v-if="can(active,'manage')"><el-button link type="primary" @click="edit(scope.row)">编辑</el-button><el-button v-if="canDeleteCurrent" link type="danger" @click="remove(scope.row)">删除</el-button></template></template></el-table-column></el-table><div class="pagination"><el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next"/></div></section></template></div></main></div>
+<template v-else><div class="heading"><div><div class="eyebrow">WORKSPACE / {{current?.key.toUpperCase()}}</div><h1>{{current?.title}}</h1><p>{{current?.description}}</p></div><div v-if="can(active,'import') || can(active,'export') || can(active,'manage')" class="module-actions"><el-button v-if="can(active,'import')" @click="downloadTemplate()">下载模板</el-button><el-button v-if="can(active,'export')" @click="openExport()">{{active==='members'?'导出成员名单':active==='assets'?'导出资产名单':'导出'}}</el-button><el-button v-if="active==='members'&&can('development-plans','export')" @click="openExport('development-plans')">导出发展方向</el-button><el-button v-if="can(active,'import')" @click="openImport()">导入</el-button><el-button v-if="can(active,'manage') && active!=='development-plans'" type="primary" @click="edit()">＋ 新增{{objectName(current?.title)}}</el-button></div></div><section class="panel">
+<QueryPanel :key="active" :api="api" :fields="activeQueryFields" :dictionaries="dictionaries" :loading="listLoading" @submit="submitQuery" />
+<div class="toolbar"><span class="spacer"/><template v-if="can(active,'export')&&exportSelection.length"><span class="count">已勾选 {{exportSelection.length}} 条</span><el-button link @click="exportTable?.clearSelection()">清空勾选</el-button></template><span class="count">共 {{total}} 条记录</span></div><el-table :key="active" ref="exportTable" v-loading="listLoading" :data="rows" row-key="id" stripe empty-text="没有符合条件的记录" @selection-change="selectExportRows"><el-table-column v-if="can(active,'export')" type="selection" :reserve-selection="true" width="50"/><el-table-column v-for="f in current?.fields.filter(x=>x.list)" :key="f.key" :label="f.label" min-width="140" show-overflow-tooltip><template #default="scope"><el-tag v-if="f.key==='focus' && scope.row.focus" type="warning" effect="light">重点关注</el-tag><el-tag v-else-if="f.key==='competitionId'&&!scope.row.competitionId&&scope.row.customCompetition" type="info">{{scope.row.customCompetition}}</el-tag><el-tag v-else-if="f.key==='role'&&scope.row.role" :type="roleTags[scope.row.role]">{{display(scope.row,f)}}</el-tag><template v-else>{{display(scope.row,f)}}</template></template></el-table-column><el-table-column label="操作" width="160" fixed="right"><template #default="scope"><el-button link type="primary" @click="showDetail(scope.row)">详情</el-button><template v-if="can(active,'manage')"><el-button link type="primary" @click="edit(scope.row)">编辑</el-button><el-button v-if="canDeleteCurrent" link type="danger" @click="remove(scope.row)">删除</el-button></template></template></el-table-column></el-table><div class="pagination"><el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next"/></div></section></template></div></main></div>
 <el-dialog v-model="codesOpen" title="成员注册码" width="min(700px,96vw)" destroy-on-close><RegistrationCodes v-if="codesOpen" :api="api"/></el-dialog>
 <el-dialog v-model="profileOpen" title="个人中心" width="480">
   <template v-if="profile.fields">

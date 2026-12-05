@@ -116,7 +116,11 @@ func (s *Server) exportWorkbook(c *gin.Context, kind string) {
 		}
 	}
 
-	query := s.query(c, kind)
+	query, _, err := s.query(c, kind)
+	if err != nil {
+		securityError(c, err)
+		return
+	}
 	selection, selectionColumn := options.IDs, "id"
 	if options.MemberIDs != nil {
 		selection, selectionColumn = options.MemberIDs, "member_id"
