@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import type { AxiosInstance } from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { formatDateTime } from '../dateTime'
 const props = defineProps<{api: AxiosInstance}>()
 const people = ref<any[]>([]), q = ref(''), page = ref(1), total = ref(0)
 async function load() {
@@ -23,7 +24,10 @@ load()
   <el-input v-model="q" placeholder="姓名或学号" style="width:200px" @keyup.enter="load"/>
   <el-button @click="page=1;load()">查询</el-button>
   <el-table :data="people">
-    <el-table-column prop="name" label="姓名"/><el-table-column prop="number" label="学号"/><el-table-column prop="expiresAt" label="有效期"/>
+    <el-table-column prop="name" label="姓名"/><el-table-column prop="number" label="学号"/>
+    <el-table-column prop="expiresAt" label="有效期" min-width="165">
+      <template #default="{ row }">{{ formatDateTime(row.expiresAt) }}</template>
+    </el-table-column>
     <el-table-column label="操作"><template #default="{row}"><el-button link @click="change(row,true)">生成或重发</el-button><el-button v-if="row.codeId" link @click="change(row,false)">撤销</el-button></template></el-table-column>
   </el-table>
   <el-pagination v-model:current-page="page" :total="total" :page-size="20" layout="prev, pager, next" @current-change="load"/>

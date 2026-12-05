@@ -19,7 +19,7 @@ func (s *Server) getProfile(c *gin.Context) {
 	if a.IdentityID != nil && a.IdentityType == model.MemberRole {
 		var m model.Member
 		err = s.Service.DB.Take(&m, *a.IdentityID).Error
-		fields = visibleRecord(model.Account{Role: model.MemberRole}, m)
+		fields = visibleRecord(model.Account{Role: model.MemberRole, IdentityID: a.IdentityID}, m)
 	}
 	if a.IdentityID != nil && a.IdentityType == model.TeacherRole {
 		var t model.Teacher

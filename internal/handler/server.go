@@ -67,8 +67,12 @@ func (s *Server) Routes(staticFiles fs.FS) *gin.Engine {
 		if k != "competitions" {
 			g.GET("/:id/related", require(k, service.Read), func(c *gin.Context) { s.related(c, k) })
 		}
-		g.GET("/template", require(k, service.Import), func(c *gin.Context) { s.workbook(c, k, true) })
-		g.GET("/export", require(k, service.Export), func(c *gin.Context) { s.workbook(c, k, false) })
+		g.GET("/template", require(k, service.Import), func(c *gin.Context) { s.workbookTemplate(c, k) })
+		g.GET("/export", require(k, service.Export), func(c *gin.Context) { s.exportWorkbook(c, k) })
+		g.POST("/export", require(k, service.Export), func(c *gin.Context) { s.exportWorkbook(c, k) })
+		if k == "members" {
+			g.GET("/export/fields", require(k, service.Export), s.memberExportFields)
+		}
 		g.POST("/import/preview", require(k, service.Import), func(c *gin.Context) { s.importFile(c, k, true) })
 		g.POST("/import", require(k, service.Import), func(c *gin.Context) { s.importFile(c, k, false) })
 		g.POST("", require(k, service.Manage), func(c *gin.Context) { s.save(c, k, false) })
@@ -139,6 +143,10 @@ func (s *Server) query(c *gin.Context, kind string) *gorm.DB {
 	}
 	key := strings.TrimSpace(c.Query("q"))
 	cols, relations, filters := searchColumns[kind], relatedSearch[kind], filterExpressions[kind]
+	memberDirectory := a.Role == model.MemberRole && kind == "members"
+	if memberDirectory {
+		cols = []string{"name", "student_no", "major", "role"}
+	}
 	if a.Role == model.MemberRole && kind == "teachers" {
 		cols, filters = []string{"name", "college", "direction"}, nil
 	}
@@ -159,6 +167,12 @@ func (s *Server) query(c *gin.Context, kind string) *gorm.DB {
 	}
 	if field := c.Query("field"); field != "" && key != "" {
 		if expr, ok := filters[field]; ok {
+			if memberDirectory {
+				switch field {
+				case "goals", "direction", "skills":
+					q = q.Where("members.id = ?", a.IdentityID)
+				}
+			}
 			if filter, ok := service.FilterDynamicDictionary(q, kind+"."+field, key); ok {
 				return filter
 			}
@@ -188,6 +202,10 @@ func (s *Server) query(c *gin.Context, kind string) *gorm.DB {
 			for i := 0; i < strings.Count(expr, "?"); i++ {
 				args = append(args, "%"+key+"%")
 			}
+		}
+		if memberDirectory {
+			parts = append(parts, "(members.id = ? AND (goals LIKE ? OR direction LIKE ? OR skills LIKE ?))")
+			args = append(args, a.IdentityID, "%"+key+"%", "%"+key+"%", "%"+key+"%")
 		}
 		if len(parts) > 0 {
 			q = q.Where("("+strings.Join(parts, " OR ")+")", args...)
@@ -376,7 +394,7 @@ func (s *Server) dashboard(c *gin.Context) {
 	out := gin.H{}
 	a := actor(c)
 	if a.Role == model.MemberRole {
-		for key, kind := range map[string]string{"assets": "assets", "competitions": "competitions", "projects": "projects", "yearRecords": "competition-records"} {
+		for key, kind := range map[string]string{"members": "members", "assets": "assets", "competitions": "competitions", "projects": "projects", "yearRecords": "competition-records"} {
 			var n int64
 			if err := service.Scope(db.Model(service.NewEntity(kind)), a, kind).Count(&n).Error; err != nil {
 				c.Status(500)

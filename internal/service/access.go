@@ -35,7 +35,9 @@ func Allowed(role, module, action string) bool {
 		switch module {
 		case "projects", "competition-records", "competitions":
 			return true
-		case "members", "teachers", "assets":
+		case "members", "assets":
+			return action == Read || action == Export
+		case "teachers":
 			return action == Read
 		}
 	case model.MemberRole:
@@ -54,8 +56,6 @@ func Scope(q *gorm.DB, a model.Account, kind string) *gorm.DB {
 	id := *a.IdentityID
 	if a.Role == model.MemberRole {
 		switch kind {
-		case "members":
-			return q.Where("members.id = ?", id)
 		case "projects":
 			return q.Where("(projects.leader_id = ? OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = projects.id AND pm.member_id = ?))", id, id)
 		case "competition-records":

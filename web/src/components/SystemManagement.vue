@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import type { AxiosInstance } from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import DictionaryManagement from './DictionaryManagement.vue'
+import { formatDateTime } from '../dateTime'
 const props = defineProps<{ api: AxiosInstance }>()
 const emit = defineEmits<{ revoked: []; title: [value: string]; dictionary: []; viewIdentity: [kind: string, id: number] }>()
 const accounts = ref<any[]>([]), people = ref<any[]>([]), logs = ref<any[]>([])
@@ -94,14 +95,21 @@ onMounted(() => run(async () => {
     <el-select v-model="accountStatus" clearable placeholder="状态" style="width:110px"><el-option label="启用" value="ACTIVE"/><el-option label="停用" value="DISABLED"/></el-select>
     <el-button @click="accountPage=1;loadAccounts()">查询</el-button>
     <el-table :data="accounts">
-      <el-table-column prop="id" label="ID" width="60"/><el-table-column prop="username" label="用户名"/><el-table-column prop="realName" label="姓名"/><el-table-column label="身份"><template #default="{row}">{{row.identityType === 'MEMBER' ? '成员' : row.identityType === 'TEACHER' ? '教师' : '未绑定'}}</template></el-table-column><el-table-column prop="identityNumber" label="学号或工号"/><el-table-column label="角色"><template #default="{row}">{{({ADMIN:'负责人',AGENT:'代理',TEACHER:'教师',MEMBER:'普通成员'} as Record<string,string>)[row.role] || row.role}}</template></el-table-column><el-table-column label="状态"><template #default="{row}">{{row.enabled ? '启用' : '停用'}}</template></el-table-column><el-table-column prop="createdAt" label="注册时间"/><el-table-column prop="lastLoginAt" label="最近登录"/>
+      <el-table-column prop="id" label="ID" width="60"/><el-table-column prop="username" label="用户名"/><el-table-column prop="realName" label="姓名"/><el-table-column label="身份"><template #default="{row}">{{row.identityType === 'MEMBER' ? '成员' : row.identityType === 'TEACHER' ? '教师' : '未绑定'}}</template></el-table-column><el-table-column prop="identityNumber" label="学号或工号"/><el-table-column label="角色"><template #default="{row}">{{({ADMIN:'负责人',AGENT:'代理',TEACHER:'教师',MEMBER:'普通成员'} as Record<string,string>)[row.role] || row.role}}</template></el-table-column><el-table-column label="状态"><template #default="{row}">{{row.enabled ? '启用' : '停用'}}</template></el-table-column><el-table-column prop="createdAt" label="注册时间" min-width="165">
+        <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
+      </el-table-column>
+      <el-table-column prop="lastLoginAt" label="最近登录" min-width="165">
+        <template #default="{ row }">{{ formatDateTime(row.lastLoginAt) }}</template>
+      </el-table-column>
       <el-table-column label="操作" min-width="260"><template #default="{row}"><el-button v-if="row.identityId" link @click="emit('viewIdentity',row.identityType,row.identityId)">查看档案</el-button><el-button v-if="row.role!=='ADMIN'" link @click="manage(row,row.enabled?'disable':'enable')">{{row.enabled?'停用':'启用'}}</el-button><el-button v-if="row.role==='MEMBER'" link @click="manage(row,'promote')">提升代理</el-button><el-button v-if="row.role==='AGENT' && row.identityId" link @click="manage(row,'demote')">撤销代理</el-button><el-button link @click="manage(row,'reset-password')">重置密码</el-button><el-button link @click="manage(row,'revoke-sessions')">强制注销</el-button></template></el-table-column>
     </el-table>
     <el-pagination v-model:current-page="accountPage" :total="accountTotal" :page-size="20" layout="prev, pager, next" @current-change="loadAccounts"/>
   </el-tab-pane>
   <el-tab-pane label="注册码">
     <el-select v-model="identityType" style="width:140px" @change="peoplePage=1;loadPeople()"><el-option label="成员" value="MEMBER"/><el-option label="教师" value="TEACHER"/></el-select><el-input v-model="search" style="width:180px" placeholder="姓名或编号"/><el-button @click="peoplePage=1;loadPeople()">查询</el-button>
-    <el-table :data="people"><el-table-column prop="name" label="姓名"/><el-table-column prop="number" label="编号"/><el-table-column prop="expiresAt" label="注册码有效期"/><el-table-column label="操作"><template #default="{row}"><el-button v-if="!row.accountId && !row.inactive" link @click="code(row,true)">生成</el-button><el-button v-if="row.codeId" link @click="code(row,false)">撤销</el-button></template></el-table-column></el-table>
+    <el-table :data="people"><el-table-column prop="name" label="姓名"/><el-table-column prop="number" label="编号"/><el-table-column prop="expiresAt" label="注册码有效期" min-width="165">
+      <template #default="{ row }">{{ formatDateTime(row.expiresAt) }}</template>
+    </el-table-column><el-table-column label="操作"><template #default="{row}"><el-button v-if="!row.accountId && !row.inactive" link @click="code(row,true)">生成</el-button><el-button v-if="row.codeId" link @click="code(row,false)">撤销</el-button></template></el-table-column></el-table>
     <el-pagination v-model:current-page="peoplePage" :total="peopleTotal" :page-size="20" layout="prev, pager, next" @current-change="loadPeople"/>
   </el-tab-pane>
   <el-tab-pane label="负责人移交">
@@ -109,7 +117,9 @@ onMounted(() => run(async () => {
     <el-divider/><p>选择接收人和原负责人移交后的角色。</p><el-select v-model="handoverId" filterable remote :remote-method="findEligibleAccounts" @focus="findEligibleAccounts('')" placeholder="搜索接收人"><el-option v-for="account in eligibleAccounts" :key="account.id" :value="account.id" :label="account.realName+' · '+account.username"/></el-select><el-select v-model="previousRole" style="width:130px"><el-option label="成员" value="MEMBER"/><el-option label="代理" value="AGENT"/></el-select><el-button type="danger" @click="handover">移交权限</el-button>
   </el-tab-pane>
   <el-tab-pane label="数据字典" lazy><DictionaryManagement :api="api" @changed="emit('dictionary')" /></el-tab-pane>
-  <el-tab-pane label="操作日志"><el-button @click="loadLogs">刷新</el-button><el-table :data="logs"><el-table-column type="expand"><template #default="{row}"><dl style="padding:0 16px;overflow-wrap:anywhere"><dt>修改前</dt><dd>{{row.before || '—'}}</dd><dt>修改后</dt><dd>{{row.after || '—'}}</dd></dl></template></el-table-column><el-table-column prop="createdAt" label="时间"/><el-table-column prop="actor" label="操作人"/><el-table-column prop="module" label="模块"/><el-table-column prop="action" label="操作"/><el-table-column prop="objectId" label="对象 ID"/><el-table-column prop="result" label="结果"/></el-table><el-pagination v-model:current-page="logPage" :total="logTotal" :page-size="20" layout="prev, pager, next" @current-change="loadLogs"/></el-tab-pane>
+  <el-tab-pane label="操作日志"><el-button @click="loadLogs">刷新</el-button><el-table :data="logs"><el-table-column type="expand"><template #default="{row}"><dl style="padding:0 16px;overflow-wrap:anywhere"><dt>修改前</dt><dd>{{row.before || '—'}}</dd><dt>修改后</dt><dd>{{row.after || '—'}}</dd></dl></template></el-table-column><el-table-column prop="createdAt" label="时间" min-width="165">
+    <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
+  </el-table-column><el-table-column prop="actor" label="操作人"/><el-table-column prop="module" label="模块"/><el-table-column prop="action" label="操作"/><el-table-column prop="objectId" label="对象 ID"/><el-table-column prop="result" label="结果"/></el-table><el-pagination v-model:current-page="logPage" :total="logTotal" :page-size="20" layout="prev, pager, next" @current-change="loadLogs"/></el-tab-pane>
   <el-tab-pane label="系统设置"><el-input v-model="title" style="width:250px"/><el-button @click="run(async()=>{await api.put('/system/settings',{title});emit('title',title)})">保存</el-button></el-tab-pane>
   <el-tab-pane label="备份恢复"><el-button @click="backup">下载备份</el-button><input type="file" accept=".db" @change="restoreFile=($event.target as HTMLInputElement).files?.[0]"/><el-button :disabled="!restoreFile" @click="restore">恢复</el-button></el-tab-pane>
 </el-tabs>

@@ -158,6 +158,53 @@ func excelPayload(t *testing.T, kind string, rows []map[string]string, mode stri
 	mw.Close()
 	return body.Bytes(), mw.FormDataContentType()
 }
+
+func TestExcelCreateIgnoresSourceID(t *testing.T) {
+	db, router := setup(t)
+	admin := signIn(t, router, "admin")
+	original := model.Asset{Base: model.Base{ID: 1}, Name: "现有资产"}
+	if err := db.Create(&original).Error; err != nil {
+		t.Fatal(err)
+	}
+	rows := []map[string]string{
+		{"id": "9000", "name": "来源 ID 不存在"},
+		{"id": "1", "name": "来源 ID 与现有记录相同"},
+		{"id": "外部编号", "name": "来源 ID 非数字"},
+	}
+	body, contentType := excelPayload(t, "assets", append(rows, map[string]string{"id": "9001"}), "create")
+	preview := request(router, "POST", "/api/assets/import/preview", body, admin, contentType)
+	if preview.Code != 200 || !bytes.Contains(preview.Body.Bytes(), []byte(`"valid":3`)) || bytes.Contains(preview.Body.Bytes(), []byte(`"ID"`)) {
+		t.Fatalf("仅新增预校验应忽略来源 ID: %d %s", preview.Code, preview.Body)
+	}
+	var count int64
+	if err := db.Model(&model.Asset{}).Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("预校验应回滚新增记录: count=%d err=%v", count, err)
+	}
+	imported := request(router, "POST", "/api/assets/import", body, admin, contentType)
+	if imported.Code != 200 || !bytes.Contains(imported.Body.Bytes(), []byte(`"imported":true`)) {
+		t.Fatalf("仅新增导入失败: %d %s", imported.Code, imported.Body)
+	}
+	var assets []model.Asset
+	if err := db.Order("id").Find(&assets).Error; err != nil || len(assets) != 4 {
+		t.Fatalf("导入应新增三条记录: count=%d err=%v", len(assets), err)
+	}
+	if assets[0].Name != original.Name {
+		t.Fatalf("导入覆盖了现有资产: %+v", assets[0])
+	}
+	for i, row := range rows {
+		asset := assets[i+1]
+		if asset.ID != uint(i+2) || asset.Name != row["name"] {
+			t.Fatalf("新增记录未获得数据库分配的 ID: %+v", asset)
+		}
+	}
+
+	body, contentType = excelPayload(t, "assets", rows[:1], "upsert")
+	preview = request(router, "POST", "/api/assets/import/preview", body, admin, contentType)
+	if preview.Code != 200 || !bytes.Contains(preview.Body.Bytes(), []byte("指定的 ID 不存在")) {
+		t.Fatalf("新增或更新仍须校验填写的 ID: %d %s", preview.Code, preview.Body)
+	}
+}
+
 func TestAllExcelModules(t *testing.T) {
 	db, r := setup(t)
 	login := request(r, "POST", "/api/auth/login", []byte(`{"username":"admin","password":"password123"}`), nil, "application/json")

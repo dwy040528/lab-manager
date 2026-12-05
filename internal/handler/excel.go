@@ -216,18 +216,22 @@ func (s *Server) importFile(c *gin.Context, kind string, preview bool) {
 	for i, h := range rows[0] {
 		headers[strings.TrimSpace(h)] = i
 	}
-	for _, col := range schemas[kind] {
-		if _, ok := headers[col.title]; !ok && !(kind == "teachers" && (col.key == "staffNo" || col.key == "direction" || col.key == "notes")) && col.key != "quantity" && col.key != "college" && !(kind == "competition-records" && col.key == "teachers") {
-			c.JSON(400, gin.H{"error": "缺少表头：" + col.title})
-			return
-		}
-	}
 	mode := c.PostForm("mode")
 	if mode != "create" && mode != "upsert" {
 		c.JSON(400, gin.H{"error": "请选择导入模式"})
 		return
 	}
-	newTeachers := kind == "teachers" && mode == "create"
+	createOnly := mode == "create"
+	for _, col := range schemas[kind] {
+		if createOnly && col.key == "id" {
+			continue
+		}
+		if _, ok := headers[col.title]; !ok && !(kind == "teachers" && (col.key == "staffNo" || col.key == "direction" || col.key == "notes")) && col.key != "quantity" && col.key != "college" && !(kind == "competition-records" && col.key == "teachers") {
+			c.JSON(400, gin.H{"error": "缺少表头：" + col.title})
+			return
+		}
+	}
+	idColumn, hasIDColumn := headers["ID"]
 	issues := []gin.H{}
 	previewRows := []gin.H{}
 	valid := 0
@@ -236,7 +240,10 @@ func (s *Server) importFile(c *gin.Context, kind string, preview bool) {
 	apply := func(tx *gorm.DB, account model.Account) error {
 		for i, row := range rows[1:] {
 			empty := true
-			for _, v := range row {
+			for j, v := range row {
+				if createOnly && hasIDColumn && j == idColumn {
+					continue
+				}
 				if strings.TrimSpace(v) != "" {
 					empty = false
 					break
@@ -245,10 +252,10 @@ func (s *Server) importFile(c *gin.Context, kind string, preview bool) {
 			if empty {
 				continue
 			}
-			e, id, err := parseRow(tx, kind, headers, row, newTeachers)
+			e, id, err := parseRow(tx, kind, headers, row, createOnly)
 			if err == nil {
 				existing := duplicateID(tx, kind, e, id)
-				if existing != 0 && mode == "create" {
+				if existing != 0 && createOnly {
 					err = errors.New("记录已存在")
 				} else if id != 0 && existing == 0 {
 					err = errors.New("指定的 ID 不存在")
@@ -321,7 +328,7 @@ func (s *Server) importFile(c *gin.Context, kind string, preview bool) {
 				if preview {
 					values := map[string]string{}
 					for _, col := range schemas[kind] {
-						if newTeachers && col.key == "id" {
+						if createOnly && col.key == "id" {
 							continue
 						}
 						idx, present := headers[col.title]
@@ -402,7 +409,7 @@ func cellValue(v reflect.Value) string {
 		return fmt.Sprint(v.Interface())
 	}
 }
-func (s *Server) workbook(c *gin.Context, kind string, template bool) {
+func (s *Server) workbookTemplate(c *gin.Context, kind string) {
 	book := excelize.NewFile()
 	defer book.Close()
 	sheet := book.GetSheetName(0)
@@ -411,140 +418,47 @@ func (s *Server) workbook(c *gin.Context, kind string, template bool) {
 		cell, _ := excelize.CoordinatesToCellName(i+1, 1)
 		book.SetCellStr(sheet, cell, col.title)
 	}
-	if template {
-		items, err := service.DictionaryItems(s.Service.DB.Where("type_code LIKE ? AND enabled = ?", kind+".%", true), "")
-		if err != nil {
-			securityError(c, err)
-			return
+
+	items, err := service.DictionaryItems(s.Service.DB.Where("type_code LIKE ? AND enabled = ?", kind+".%", true), "")
+	if err != nil {
+		securityError(c, err)
+		return
+	}
+	choices := make(map[string][]model.DictionaryItem)
+	for _, item := range items {
+		choices[item.TypeCode] = append(choices[item.TypeCode], item)
+	}
+	book.NewSheet("填写说明")
+	book.SetCellStr("填写说明", "A1", "第一行是字段名称。仅新增时由系统分配 ID，ID 列可省略。新增或更新时，填写的 ID 必须属于当前系统。")
+	book.SetCellStr("填写说明", "A2", "以下为示例，实际数据请填写在第一个工作表。自定义比赛和项目按业务要求填写。")
+	book.SetCellStr("填写说明", "A6", "关联成员使用学号，关联项目和竞赛使用 ID，指导老师使用唯一姓名或 ID。多个关联对象以顿号分隔。")
+	const choicesSheet = "字典选项"
+	choiceRow := 2
+	if len(items) > 0 {
+		book.SetCellStr("填写说明", "A3", "字典字段请使用「字典选项」工作表中的字典值。已有记录更新时可保留原有的停用值。")
+		book.NewSheet(choicesSheet)
+		book.SetSheetRow(choicesSheet, "A1", &[]string{"字段", "字典值", "显示名称"})
+	}
+	for i, col := range schema {
+		header, _ := excelize.CoordinatesToCellName(i+1, 4)
+		value, _ := excelize.CoordinatesToCellName(i+1, 5)
+		book.SetCellStr("填写说明", header, col.title)
+		example := examples[kind][col.key]
+		options := choices[kind+"."+col.key]
+		if example == "" && len(options) > 0 {
+			example = options[0].Value
 		}
-		choices := make(map[string][]model.DictionaryItem)
-		for _, item := range items {
-			choices[item.TypeCode] = append(choices[item.TypeCode], item)
-		}
-		book.NewSheet("填写说明")
-		book.SetCellStr("填写说明", "A1", "第一行是字段名称；ID 留空表示新增。成员使用学号，项目和竞赛使用 ID；指导老师使用唯一姓名或 ID，多值以顿号分隔。")
-		if kind == "teachers" {
-			book.SetCellStr("填写说明", "A1", "仅新增会忽略表内 ID 并自动分配。新增或更新时，ID 留空表示新增，已有老师请填写当前系统的 ID。")
-		}
-		book.SetCellStr("填写说明", "A2", "以下为示例，实际数据请填写在第一个工作表。自定义比赛和项目按业务要求填写。")
-		const choicesSheet = "字典选项"
-		choiceRow := 2
-		if len(items) > 0 {
-			book.SetCellStr("填写说明", "A3", "字典字段请使用「字典选项」工作表中的字典值。已有记录更新时可保留原有的停用值。")
-			book.NewSheet(choicesSheet)
-			book.SetSheetRow(choicesSheet, "A1", &[]string{"字段", "字典值", "显示名称"})
-		}
-		for i, col := range schema {
-			header, _ := excelize.CoordinatesToCellName(i+1, 4)
-			value, _ := excelize.CoordinatesToCellName(i+1, 5)
-			book.SetCellStr("填写说明", header, col.title)
-			example := examples[kind][col.key]
-			options := choices[kind+"."+col.key]
-			if example == "" && len(options) > 0 {
-				example = options[0].Value
-			}
-			book.SetCellStr("填写说明", value, example)
-			for _, option := range options {
-				cell, _ := excelize.CoordinatesToCellName(1, choiceRow)
-				book.SetSheetRow(choicesSheet, cell, &[]string{col.title, option.Value, option.Label})
-				choiceRow++
-			}
-		}
-	} else {
-		dest := service.NewSlice(kind)
-		if err := service.PreloadVisible(s.query(c, kind), actor(c), kind).Find(dest).Error; err != nil {
-			c.JSON(500, gin.H{"error": "导出失败"})
-			return
-		}
-		values := reflect.ValueOf(dest).Elem()
-		extra := []column{}
-		for _, col := range schema {
-			if col.kind == "member" || col.kind == "members" || col.kind == "project" || col.kind == "projects" || col.kind == "competition" || col.kind == "competitions" || col.kind == "teachers" {
-				extra = append(extra, col)
-			}
-		}
-		for i, col := range extra {
-			cell, _ := excelize.CoordinatesToCellName(len(schema)+i+1, 1)
-			book.SetCellStr(sheet, cell, col.title+"名称")
-		}
-		for i := 0; i < values.Len(); i++ {
-			row := values.Index(i)
-			for j, col := range schema {
-				field := row.FieldByNameFunc(func(n string) bool { return strings.EqualFold(n, col.key) })
-				value := ""
-				if field.IsValid() {
-					value = cellValue(field)
-				}
-				if col.kind == "member" && value != "" {
-					name := "Member"
-					if col.key == "leaderId" {
-						name = "Leader"
-					}
-					member := row.FieldByName(name)
-					if member.IsValid() {
-						value = member.FieldByName("StudentNo").String()
-					}
-				}
-				if col.kind == "members" {
-					parts := []string{}
-					for k := 0; k < field.Len(); k++ {
-						parts = append(parts, field.Index(k).FieldByName("StudentNo").String())
-					}
-					value = strings.Join(parts, "、")
-				}
-				cell, _ := excelize.CoordinatesToCellName(j+1, i+2)
-				book.SetCellStr(sheet, cell, excelSafe(value))
-			}
-			for j, col := range extra {
-				name := col.key
-				switch col.key {
-				case "leaderId":
-					name = "Leader"
-				case "memberId":
-					name = "Member"
-				case "projectId":
-					name = "Project"
-				case "competitionId":
-					name = "Competition"
-				}
-				field := row.FieldByNameFunc(func(n string) bool { return strings.EqualFold(n, name) })
-				names := []string{}
-				var add func(reflect.Value)
-				add = func(v reflect.Value) {
-					if !v.IsValid() {
-						return
-					}
-					if v.Kind() == reflect.Pointer {
-						if v.IsNil() {
-							return
-						}
-						add(v.Elem())
-						return
-					}
-					if v.Kind() == reflect.Slice {
-						for k := 0; k < v.Len(); k++ {
-							add(v.Index(k))
-						}
-						return
-					}
-					if v.Kind() == reflect.Struct {
-						n := v.FieldByName("Name")
-						if n.IsValid() {
-							text := n.String()
-							track := v.FieldByName("Track")
-							if track.IsValid() && track.String() != "" {
-								text += "（" + track.String() + "）"
-							}
-							names = append(names, text)
-						}
-					}
-				}
-				add(field)
-				cell, _ := excelize.CoordinatesToCellName(len(schema)+j+1, i+2)
-				book.SetCellStr(sheet, cell, excelSafe(strings.Join(names, "、")))
-			}
+		book.SetCellStr("填写说明", value, example)
+		for _, option := range options {
+			cell, _ := excelize.CoordinatesToCellName(1, choiceRow)
+			book.SetSheetRow(choicesSheet, cell, &[]string{col.title, option.Value, option.Label})
+			choiceRow++
 		}
 	}
+	writeWorkbook(c, kind, book)
+}
+
+func writeWorkbook(c *gin.Context, kind string, book *excelize.File) {
 	buf, err := book.WriteToBuffer()
 	if err != nil {
 		c.JSON(500, gin.H{"error": "生成文件失败"})

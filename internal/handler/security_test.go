@@ -315,7 +315,10 @@ func TestConcurrentHandoverSingleSuccess(t *testing.T) {
 }
 func TestMemberAndTeacherProjectScope(t *testing.T) {
 	db, router := setup(t)
-	members := []model.Member{{StudentNo: "001", Name: "One", Major: "CS", Notes: "private-one"}, {StudentNo: "002", Name: "Two", Major: "CS", Notes: "private-two"}}
+	members := []model.Member{
+		{StudentNo: "001", Name: "One", Major: "CS", Skills: "self-skill", Notes: "private-one"},
+		{StudentNo: "002", Name: "Two", Major: "CS", Role: "正式", Goals: []string{"考研"}, Direction: "peer-direction", Skills: "peer-skill", Notes: "private-two"},
+	}
 	if err := db.Create(&members).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -359,8 +362,32 @@ func TestMemberAndTeacherProjectScope(t *testing.T) {
 	if response := request(router, "GET", "/api/projects/1", nil, cookie, ""); response.Code != 200 || bytes.Contains(response.Body.Bytes(), []byte("project-secret")) {
 		t.Fatalf("member detail %d %s", response.Code, response.Body)
 	}
-	if response := request(router, "GET", "/api/members/2", nil, cookie, ""); response.Code != 403 {
-		t.Fatalf("other member: %d", response.Code)
+	for _, path := range []string{"/api/members", "/api/members/2", "/api/members?field=studentNo&q=002"} {
+		response := request(router, "GET", path, nil, cookie, "")
+		body := response.Body.Bytes()
+		if response.Code != 200 || !bytes.Contains(body, []byte(`"name":"Two"`)) ||
+			bytes.Contains(body, []byte("peer-skill")) || bytes.Contains(body, []byte("peer-direction")) ||
+			bytes.Contains(body, []byte("考研")) || bytes.Contains(body, []byte("private-two")) {
+			t.Fatalf("member directory %s: %d %s", path, response.Code, response.Body)
+		}
+	}
+	for _, path := range []string{"/api/members/1", "/api/profile", "/api/members?q=self-skill", "/api/members?field=skills&q=self-skill"} {
+		response := request(router, "GET", path, nil, cookie, "")
+		if response.Code != 200 || !bytes.Contains(response.Body.Bytes(), []byte("self-skill")) {
+			t.Fatalf("own member data %s: %d %s", path, response.Code, response.Body)
+		}
+	}
+	for _, path := range []string{"/api/members?q=peer-skill", "/api/members?field=direction&q=peer-direction", "/api/members?field=goals&q=" + url.QueryEscape("考研")} {
+		response := request(router, "GET", path, nil, cookie, "")
+		if response.Code != 200 || !bytes.Contains(response.Body.Bytes(), []byte(`"total":0`)) {
+			t.Fatalf("peer private search %s: %d %s", path, response.Code, response.Body)
+		}
+	}
+	if response := request(router, "GET", "/api/members/2/related", nil, cookie, ""); response.Code != 200 || bytes.Contains(response.Body.Bytes(), []byte("Second")) {
+		t.Fatalf("peer related scope: %d %s", response.Code, response.Body)
+	}
+	if response := request(router, "PUT", "/api/members/2", []byte(`{"name":"changed"}`), cookie, "application/json"); response.Code != 403 {
+		t.Fatalf("peer member write: %d %s", response.Code, response.Body)
 	}
 }
 func TestPasswordResetRequiresChange(t *testing.T) {
@@ -733,7 +760,9 @@ func TestRoleEndpointMatrix(t *testing.T) {
 		{"/api/dashboard", map[string]int{"admin": 200, "agent": 200, "teacher": 200, "member": 200}},
 		{"/api/members", map[string]int{"admin": 200, "agent": 200, "teacher": 200, "member": 200}},
 		{"/api/teachers", map[string]int{"admin": 200, "agent": 200, "teacher": 200, "member": 200}},
-		{"/api/assets/export", map[string]int{"admin": 200, "agent": 200, "teacher": 403, "member": 403}},
+		{"/api/assets/export", map[string]int{"admin": 200, "agent": 200, "teacher": 200, "member": 403}},
+		{"/api/members/export", map[string]int{"admin": 200, "agent": 200, "teacher": 200, "member": 403}},
+		{"/api/members/export/fields", map[string]int{"admin": 200, "agent": 200, "teacher": 200, "member": 403}},
 		{"/api/competitions/export", map[string]int{"admin": 200, "agent": 200, "teacher": 200, "member": 403}},
 		{"/api/projects/export", map[string]int{"admin": 200, "agent": 200, "teacher": 200, "member": 403}},
 		{"/api/system/accounts", map[string]int{"admin": 200, "agent": 403, "teacher": 403, "member": 403}},

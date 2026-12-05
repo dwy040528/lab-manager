@@ -65,11 +65,12 @@ func visibleRecord(a model.Account, record any) any {
 	member := a.Role == model.MemberRole
 	switch x := record.(type) {
 	case model.Member:
-		if member {
-			return gin.H{"id": x.ID, "name": x.Name, "studentNo": x.StudentNo, "major": x.Major, "role": x.Role, "customRole": x.CustomRole, "goals": x.Goals, "direction": x.Direction, "skills": x.Skills}
-		}
-		if a.Role == model.TeacherRole {
-			return gin.H{"id": x.ID, "name": x.Name, "studentNo": x.StudentNo, "major": x.Major, "role": x.Role, "customRole": x.CustomRole, "inactive": x.Inactive}
+		if member || a.Role == model.TeacherRole {
+			fields := gin.H{"id": x.ID, "name": x.Name, "studentNo": x.StudentNo, "major": x.Major, "role": x.Role, "customRole": x.CustomRole, "inactive": x.Inactive}
+			if member && a.IdentityID != nil && *a.IdentityID == x.ID {
+				fields["goals"], fields["direction"], fields["skills"] = x.Goals, x.Direction, x.Skills
+			}
+			return fields
 		}
 	case model.Teacher:
 		if member {
